@@ -34,6 +34,9 @@ class SonyCamera(private val ptp: PtpUsb) : CameraDriver {
     // Depois de baixar uma foto, o contador de fotos pendentes só vale de novo após uma leitura nova.
     private var propsFresh = false
 
+    /** Leituras seguidas que falharam; poucas são a câmera ocupada, muitas são a conexão caindo. */
+    private var failures = 0
+
     override fun connect() {
         Ptp.openSession(ptp)
 
@@ -51,7 +54,18 @@ class SonyCamera(private val ptp: PtpUsb) : CameraDriver {
     }
 
     fun refreshProps(): Boolean {
-        val r = ptp.transaction(OC_GET_ALL_PROP_DATA)
+        val r = try {
+            ptp.transaction(OC_GET_ALL_PROP_DATA)
+        } catch (e: PtpException) {
+            // A a7 III recusa a leitura por um instante logo depois de uma foto: destrava e
+            // tenta de novo na próxima volta, sem derrubar a conexão.
+            failures++
+            DiagLog.add("sony: leitura falhou ($failures de $MAX_FAILURES), destravando: ${ptp.clearStall()}")
+            if (failures >= MAX_FAILURES) throw e
+            Thread.sleep(300)
+            return false
+        }
+        failures = 0
         if (r.code == Ptp.RC_DEVICE_BUSY) return false
         Ptp.expectOk("Ler ajustes", r)
         val parsed = parseAllProps(r.data)
@@ -112,6 +126,9 @@ class SonyCamera(private val ptp: PtpUsb) : CameraDriver {
         const val OC_GET_ALL_PROP_DATA = 0x9209
 
         const val PROP_OBJECT_IN_MEMORY = 0xD215
+
+        /** Falhas seguidas (cerca de 3 s) antes de reconectar do zero. */
+        const val MAX_FAILURES = 6
 
         const val HANDLE_SHOT = 0xFFFFC001.toInt()
 

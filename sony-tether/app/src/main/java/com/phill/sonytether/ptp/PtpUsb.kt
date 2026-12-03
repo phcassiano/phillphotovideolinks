@@ -162,6 +162,22 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         DiagLog.add("recuperar: reset=$reset halt(out)=$haltOut halt(in)=$haltIn descartados=$drained bytes, status=${deviceStatus()}")
     }
 
+    /**
+     * Destrava os canais depois de um erro rápido (a câmera recusou a transferência por estar
+     * ocupada), sem reiniciar a câmera: o reinício a deixa minutos sem responder.
+     */
+    fun clearStall(): String {
+        val haltOut = clearHalt(bulkOut)
+        val haltIn = clearHalt(bulkIn)
+        var drained = 0
+        for (i in 0 until 4) {
+            val n = connection.bulkTransfer(bulkIn, chunk, chunk.size, 150)
+            if (n <= 0) break
+            drained += n
+        }
+        return "halt(out)=$haltOut halt(in)=$haltIn descartados=$drained bytes, status=${deviceStatus()}"
+    }
+
     /** Status do dispositivo (pedido de classe PTP 0x67): "0x2001" quando está pronto. */
     fun deviceStatus(): String {
         val buf = ByteArray(32)
