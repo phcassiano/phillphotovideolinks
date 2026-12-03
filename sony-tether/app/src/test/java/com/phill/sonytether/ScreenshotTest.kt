@@ -119,6 +119,13 @@ class ScreenshotTest {
         save(settings.window!!.decorView, "7-ajustes")
         settings.dismiss()
 
+        call(activity, "editPrintFrame")
+        Thread.sleep(2000) // prévia da moldura
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val printDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        save(printDialog.window!!.decorView, "8-moldura-impressao")
+        printDialog.dismiss()
+
         call(activity, "editBrand")
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog

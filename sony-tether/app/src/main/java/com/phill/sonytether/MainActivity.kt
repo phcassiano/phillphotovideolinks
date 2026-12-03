@@ -60,6 +60,11 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private lateinit var library: PresetLibrary
     private lateinit var sessions: SessionStore
     private lateinit var watermark: Watermark
+    private lateinit var printFrame: PrintFrame
+    private lateinit var printButton: Button
+    private lateinit var printFavoritesButton: Button
+    private lateinit var printFrameButton: Button
+    private lateinit var printCounter: TextView
     private lateinit var brandSettings: BrandSettings
     private lateinit var license: LicenseManager
     private lateinit var licenseBanner: TextView
@@ -198,6 +203,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         library = PresetLibrary(this)
         sessions = SessionStore(this)
         watermark = Watermark(this)
+        printFrame = PrintFrame(this)
         brandSettings = BrandSettings(this)
         license = LicenseManager(this)
         filter = prefs().getInt(KEY_FILTER, 0).coerceIn(FILTERS.indices)
@@ -639,7 +645,203 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         }
     }
 
-    private fun send(uris: List<Uri>) {
+    // ---- Impressão (Canon Selphy) ----
+
+    /** Favoritas visíveis que ainda não foram impressas: a fila do ♥. */
+    private fun favoritesToPrint() = visiblePhotos().filter { it.favorite && it.printed == 0 }.reversed()
+
+    private fun updatePrintButtons() {
+        if (!::printButton.isInitialized) return
+        val queue = favoritesToPrint().size
+        printButton.isEnabled = current != null
+        printFavoritesButton.text = if (queue == 0) "Imprimir favoritas (nenhuma nova)" else "Imprimir favoritas ainda não impressas ($queue)"
+        printFavoritesButton.isEnabled = queue > 0
+        val sent = shoot.photos.sumOf { it.printed }
+        printCounter.text = (if (sent == 0) "Nenhuma impressão nesta sessão" else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão") +
+            if (printFrame.viaSelphyApp) " · pelo app SELPHY" else " · pela impressão do Android"
+    }
+
+    /**
+     * Monta cada foto na moldura (papel 10×15), guarda em Impressas e manda para a impressora:
+     * pela impressão do Android ou pelo app SELPHY Photo Layout, como estiver nos ajustes.
+     */
+    private fun printPhotos(list: List<SessionPhoto>) {
+        if (list.isEmpty() || !requireLicense()) return
+        val look = look
+        val s = shoot
+        val frame = printFrame.snapshot(brandSettings.studio, brandSettings.instagram)
+        val viaApp = printFrame.viaSelphyApp
+        setStatus(if (list.size == 1) "Montando a foto na moldura…" else "Montando ${list.size} fotos na moldura…")
+        processor.execute {
+            val pages = list.mapIndexedNotNull { i, photo ->
+                if (list.size > 1) main.post { setStatus("Montando ${i + 1} de ${list.size}…") }
+                try {
+                    printPage(photo, look, s, frame)?.let { photo to it }
+                } catch (e: Throwable) {
+                    DiagLog.add("imprimir: ${photo.name} falhou (${e.javaClass.simpleName}: ${e.message})")
+                    System.gc()
+                    null
+                }
+            }
+            main.post {
+                if (pages.isEmpty()) {
+                    setStatus("Não deu para montar as fotos para impressão.")
+                    return@post
+                }
+                pages.forEach { (photo, _) ->
+                    photo.printed++
+                    updateMarks(photo)
+                }
+                sessions.save(s)
+                updatePrintButtons()
+                val uris = pages.map { it.second }
+                if (viaApp) {
+                    send(uris, "Imprimir com")
+                    setStatus("Escolha o SELPHY Photo Layout para imprimir.")
+                } else {
+                    try {
+                        PhotoPrinting.print(this, "Revela ${s.name}", uris)
+                        setStatus(if (uris.size == 1) "Foto pronta: escolha a Selphy e toque em imprimir." else "${uris.size} fotos prontas: escolha a Selphy e toque em imprimir.")
+                    } catch (e: Exception) {
+                        DiagLog.add("imprimir: ${e.javaClass.simpleName}: ${e.message}")
+                        send(uris, "Imprimir com")
+                    }
+                }
+            }
+        }
+    }
+
+    /** Uma foto montada na moldura e salva em Impressas. Roda no [processor]. */
+    private fun printPage(photo: SessionPhoto, look: Look, s: ShootSession, frame: PrintFrame.Snapshot): Uri? {
+        val uri = prepare(photo, look, s) ?: return null
+        val data = PhotoStore.readBytes(this, uri) ?: return null
+        val bitmap = PhotoStore.decodePreview(data, PRINT_SOURCE_PX) ?: return null
+        val composed = PrintLayout.compose(bitmap, frame)
+        bitmap.recycle()
+        val name = "${photo.base}_impressao_${System.currentTimeMillis() % 100_000}.jpg"
+        return PhotoStore.saveJpeg(this, "${s.folder}/Impressas", name, composed).also { composed.recycle() }
+    }
+
+    /** Moldura da impressão: textos da moldura padrão, arte própria em PNG e para onde mandar. */
+    private fun editPrintFrame() {
+        fun field(hint: String, value: String) = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine()
+        }
+        val title = field("Nome do evento (ex.: Domingo de Pagode)", printFrame.title)
+        val subtitle = field("Data ou frase", printFrame.subtitle)
+        val handle = field("Seu Instagram (vazio = o da sua marca)", printFrame.handle)
+        val viaApp = Switch(this).apply {
+            text = "Mandar pelo app SELPHY Photo Layout (em vez da impressão do Android)"
+            isChecked = printFrame.viaSelphyApp
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        val preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFF101014.toInt())
+        }
+        val previewSource = currentShown ?: currentOriginal
+        val renders = AtomicInteger()
+        fun render() {
+            val ticket = renders.incrementAndGet()
+            val frame = PrintFrame.Snapshot(
+                title.text.toString().trim().ifBlank { brandSettings.studio },
+                subtitle.text.toString().trim(),
+                handle.text.toString().trim().ifBlank { brandSettings.instagram },
+                printFrame.snapshot().portraitArt,
+                printFrame.snapshot().landscapeArt,
+            )
+            processor.execute {
+                if (ticket != renders.get()) return@execute
+                val source = previewSource ?: samplePhoto()
+                val composed = PrintLayout.compose(PhotoStore.scaled(source, 900), frame)
+                val small = PhotoStore.scaled(composed, 720)
+                composed.recycle()
+                main.post { if (ticket == renders.get()) preview.setImageBitmap(small) }
+            }
+        }
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                main.removeCallbacksAndMessages(PREVIEW_TOKEN)
+                main.postAtTime({ render() }, PREVIEW_TOKEN, android.os.SystemClock.uptimeMillis() + 300)
+            }
+        }
+        listOf(title, subtitle, handle).forEach { it.addTextChangedListener(watcher) }
+
+        lateinit var dialog: AlertDialog
+        fun save() {
+            printFrame.title = title.text.toString()
+            printFrame.subtitle = subtitle.text.toString()
+            printFrame.handle = handle.text.toString()
+            printFrame.viaSelphyApp = viaApp.isChecked
+            updatePrintButtons()
+        }
+        val arts = listOfNotNull(if (printFrame.hasPortraitArt) "em pé" else null, if (printFrame.hasLandscapeArt) "deitada" else null)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(preview, LinearLayout.LayoutParams(MATCH_PARENT, dp(300)))
+            addView(label(
+                if (arts.isEmpty()) "Moldura padrão: borda branca com o evento, a data e o seu @. Papel 10×15 da Selphy."
+                else "Usando a sua arte (${arts.joinToString(" e ")}). Os textos abaixo valem só para a moldura padrão.",
+                13f, MUTED,
+            ).apply { setPadding(0, dp(10), 0, dp(6)) })
+            addView(title)
+            addView(subtitle)
+            addView(handle)
+            addView(viaApp)
+            addView(Button(this@MainActivity).apply {
+                isAllCaps = false
+                text = if (arts.isEmpty()) "Usar a arte do evento (PNG)…" else "Trocar ou somar arte (PNG)…"
+                setOnClickListener {
+                    save()
+                    dialog.dismiss()
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQUEST_PRINT_ART)
+                }
+            })
+            if (arts.isNotEmpty()) addView(Button(this@MainActivity).apply {
+                isAllCaps = false
+                text = "Voltar para a moldura padrão"
+                setOnClickListener {
+                    printFrame.clearArt()
+                    save()
+                    dialog.dismiss()
+                    editPrintFrame()
+                }
+            })
+            addView(label(
+                "Arte própria: PNG de 1200×1800 px (em pé) ou 1800×1200 (deitada), com a área da foto transparente. " +
+                    "Pode ter uma de cada: cada foto usa a da orientação dela.",
+                12f, MUTED,
+            ).apply { setPadding(0, dp(6), 0, 0) })
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Moldura da impressão")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Salvar") { _, _ -> save() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+        render()
+    }
+
+    /** Foto de exemplo para a prévia da moldura quando ainda não há foto na tela. */
+    private fun samplePhoto(): Bitmap {
+        val b = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        c.drawPaint(android.graphics.Paint().apply {
+            shader = android.graphics.LinearGradient(0f, 0f, 0f, 600f, intArrayOf(0xFF22305A.toInt(), 0xFFE07A4F.toInt(), 0xFFF3C27A.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
+        })
+        return b
+    }
+
+    private fun send(uris: List<Uri>, title: String = "Compartilhar") {
         if (uris.isEmpty()) {
             setStatus("Nenhuma foto disponível para compartilhar.")
             Toast.makeText(this, "Nenhuma foto disponível para compartilhar.", Toast.LENGTH_SHORT).show()
@@ -657,7 +859,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         }
         setStatus(if (uris.size == 1) "Escolha onde compartilhar." else "Escolha onde compartilhar as ${uris.size} fotos.")
         try {
-            startActivity(Intent.createChooser(intent, "Compartilhar"))
+            startActivity(Intent.createChooser(intent, title))
         } catch (e: Exception) {
             DiagLog.add("compartilhar: não abriu (${e.javaClass.simpleName}: ${e.message})")
             setStatus("Não deu para abrir o compartilhamento com ${uris.size} fotos. Tente com menos fotos ou pelo QR code.")
@@ -1129,17 +1331,20 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val photo = current
         editPanelButton.isEnabled = photo != null
         cropPanelButton.isEnabled = photo != null
+        updatePrintButtons()
     }
 
     /** "⋯" da barra da foto: o que se usa menos (recortar, esconder, apagar). */
     private fun photoMore(anchor: View) {
         val photo = current ?: return
         android.widget.PopupMenu(this, anchor).apply {
+            menu.add(0, 4, 0, "Imprimir")
             menu.add(0, 1, 0, "Recortar e girar")
             menu.add(0, 2, 1, if (photo.hidden) "Mostrar de novo" else "Esconder")
             menu.add(0, 3, 2, "Apagar…")
             setOnMenuItemClickListener {
                 when (it.itemId) {
+                    4 -> printPhotos(listOf(photo))
                     1 -> openCrop()
                     2 -> toggleHidden(photo)
                     else -> confirmDelete(photo)
@@ -1166,6 +1371,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             if (photo.favorite) "♥" else null,
             if (photo.rating > 0) "${photo.rating}★" else null,
             if (!photo.edit.isEmpty) "✎" else null,
+            if (photo.printed > 0) "🖨" else null,
         ).joinToString(" ")
         marks.text = text
         marks.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -1969,6 +2175,11 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         }
         when (requestCode) {
             REQUEST_IMPORT -> importedPresets(data)
+            REQUEST_PRINT_ART -> {
+                val saved = data.data?.let { PhotoStore.readBytes(this, it) }?.let { printFrame.setArt(it) }
+                Toast.makeText(this, saved?.let { "Arte $it salva. Fotos nessa orientação saem com ela." } ?: "Não consegui abrir essa imagem.", Toast.LENGTH_LONG).show()
+                editPrintFrame()
+            }
             REQUEST_LOGO -> {
                 val bytes = data.data?.let { PhotoStore.readBytes(this, it) }
                 val forBrand = logoFor == REQUEST_BRAND
@@ -2048,6 +2259,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         counter.text = "$n ${if (n == 1) "foto" else "fotos"}$inFilter$hiddenText\nImagens/${PhotoStore.FOLDER}/${shoot.folder}"
         shareAllButton.text = if (filter == 0) "Compartilhar todas ($shown)" else "Compartilhar as do filtro ($shown)"
         shareAllButton.isEnabled = shown > 0
+        updatePrintButtons()
         updatePhotoInfo()
     }
 
@@ -2402,12 +2614,23 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         qrButton = ui.row(R.drawable.ic_qr_code_2, "QR code para o cliente") { showQr() }
         slideshowButton = ui.row(R.drawable.ic_tv, "Slideshow para TV") { showSlideshow() }
         brandButton = ui.row(R.drawable.ic_storefront, "Sua marca na galeria") { editBrand() }
+        printButton = ui.row(R.drawable.ic_print, "Imprimir esta foto", chevron = false) { current?.let { printPhotos(listOf(it)) } }
+        printFavoritesButton = ui.row(R.drawable.ic_favorite, "Imprimir favoritas", chevron = false) { printPhotos(favoritesToPrint()) }
+        printFrameButton = ui.row(R.drawable.ic_crop, "Moldura da impressão") { editPrintFrame() }
+        printCounter = ui.text("", 12f, Palette.TEXT3)
         page().apply {
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_share, "Enviar"))
                 addView(shareButton, ui.matchWidth(50))
                 addView(shareAllButton, ui.matchWidth(48, 8))
             }, ui.wrap())
+            addView(ui.card().apply {
+                addView(ui.cardTitle(R.drawable.ic_print, "Imprimir (Canon Selphy)"))
+                addView(printButton, ui.matchWidth(48))
+                addView(printFavoritesButton, ui.matchWidth(48, 8))
+                addView(printFrameButton, ui.matchWidth(48, 8))
+                addView(printCounter, ui.wrap(10))
+            }, ui.wrap(12))
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Mostrar ao cliente"))
                 addView(qrButton, ui.matchWidth(48))
@@ -2501,9 +2724,14 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val REQUEST_IMPORT = 1
         const val REQUEST_LOGO = 2
         const val REQUEST_BRAND = 4
+        const val REQUEST_PRINT_ART = 5
         const val KEY_SLIDE_MODE = "slideMode"
         const val KEY_FRAME = "frame"
         const val KEY_TAB = "tab"
+
+        /** Lado maior da foto lida para imprimir: sobra para 1800 px do papel 10×15. */
+        const val PRINT_SOURCE_PX = 2400
+        val PREVIEW_TOKEN = Any()
         const val TAB_CAPTURE = 0
         const val SCREEN_PX = 1920
 
