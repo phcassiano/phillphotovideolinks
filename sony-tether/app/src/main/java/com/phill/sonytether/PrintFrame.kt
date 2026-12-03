@@ -105,14 +105,46 @@ object PrintLayout {
         val canvas = Canvas(out)
         val art = (if (portrait) frame.portraitArt else frame.landscapeArt)?.let { BitmapFactory.decodeFile(it.path) }
         if (art != null) {
-            // Arte do evento por cima da foto inteira: a parte transparente deixa a foto aparecer.
-            drawCover(canvas, photo, RectF(0f, 0f, w.toFloat(), h.toFloat()))
-            canvas.drawBitmap(art, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-            art.recycle()
+            // Arte do evento por cima; a foto vai inteira na área transparente da arte (a janela),
+            // para nada importante ficar escondido atrás da faixa.
+            val scaledArt = Bitmap.createScaledBitmap(art, w, h, true)
+            if (scaledArt !== art) art.recycle()
+            drawCover(canvas, photo, window(scaledArt) ?: RectF(0f, 0f, w.toFloat(), h.toFloat()))
+            canvas.drawBitmap(scaledArt, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            scaledArt.recycle()
         } else {
             drawDefault(canvas, photo, w, h, frame)
         }
         return out
+    }
+
+    /**
+     * A janela da arte: o retângulo onde ela é transparente. Null se quase não houver parte
+     * transparente (aí a foto ocupa o papel inteiro, por baixo da arte).
+     */
+    fun window(art: Bitmap): RectF? {
+        val w = art.width
+        val h = art.height
+        val step = 4
+        var left = w
+        var top = h
+        var right = -1
+        var bottom = -1
+        val row = IntArray(w)
+        for (y in 0 until h step step) {
+            art.getPixels(row, 0, w, 0, y, w, 1)
+            for (x in 0 until w step step) {
+                if ((row[x] ushr 24) < 128) {
+                    if (x < left) left = x
+                    if (x > right) right = x
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        if (right < 0) return null
+        val box = RectF(left.toFloat(), top.toFloat(), minOf(w, right + step).toFloat(), minOf(h, bottom + step).toFloat())
+        return if (box.width() * box.height() < w * h * 0.1f) null else box
     }
 
     /** Moldura padrão: borda branca fina e uma faixa embaixo com o evento, a data e o @. */

@@ -53,6 +53,11 @@ class PrintTest {
         val out = PrintLayout.compose(photo(2000, 3000), frame(portrait = file))
         assertEquals(Color.BLUE, out.getPixel(10, 10))
         assertEquals(Color.RED, out.getPixel(out.width / 2, out.height / 2))
+        // A foto vai inteira na janela: a borda dela (verde) aparece logo dentro da arte.
+        val bordered = photo(2000, 3000).apply { for (x in 0 until 2000) for (y in 0 until 3000) if (y < 40) setPixel(x, y, Color.GREEN) }
+        val framed = PrintLayout.compose(bordered, frame(portrait = file))
+        val edge = framed.getPixel(framed.width / 2, 20 * PrintLayout.LONG / 180 + 2)
+        assertTrue("verde: ${Integer.toHexString(edge)}", Color.green(edge) > 150 && Color.red(edge) < 80)
         // Foto deitada com só a arte em pé: o papel fica em pé e a foto é cortada para caber.
         assertEquals(PrintLayout.SHORT, PrintLayout.compose(photo(3000, 2000), frame(portrait = file)).width)
     }
