@@ -654,7 +654,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         if (!::printButton.isInitialized) return
         val queue = favoritesToPrint().size
         printButton.isEnabled = current != null
-        printFavoritesButton.text = if (queue == 0) "Imprimir favoritas (nenhuma nova)" else "Imprimir favoritas ainda não impressas ($queue)"
+        printFavoritesButton.text = if (queue == 0) "Imprimir favoritas" else "Imprimir favoritas novas ($queue)"
         printFavoritesButton.isEnabled = queue > 0
         val sent = shoot.photos.sumOf { it.printed }
         printCounter.text = (if (sent == 0) "Nenhuma impressão nesta sessão" else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão") +
