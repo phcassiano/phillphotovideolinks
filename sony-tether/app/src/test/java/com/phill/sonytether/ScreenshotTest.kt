@@ -135,6 +135,25 @@ class ScreenshotTest {
         save(pix.window!!.decorView, "11-cobrar-pix")
         pix.dismiss()
 
+        // Exibição em tela cheia no tablet, com uma foto de exemplo e os controles abertos.
+        val show = PresentationView(activity, Ui(activity), object : PresentationView.Source {
+            override fun presentationPhotos() = photos
+            override fun renderForPresentation(photo: SessionPhoto, done: (Bitmap?) -> Unit) = done(fakePhoto(1800, 1200))
+            override fun exitPresentation() {}
+        }).apply { showNumbers = true }
+        // Sem relógio rodando: animações terminam na hora e a foto entra direto.
+        org.robolectric.shadows.ShadowValueAnimator.setDurationScale(0f)
+        PresentationView::class.java.getDeclaredField("running").apply { isAccessible = true }.setBoolean(show, true)
+        call(show, "show", photos.last())
+        call(show, "showControls")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        show.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
+        show.layout(0, 0, root.width, root.height)
+        PresentationView::class.java.getDeclaredField("waiting").apply { isAccessible = true }.let { (it.get(show) as View).visibility = View.GONE }
+        save(show, "12-exibicao-tablet")
+        org.robolectric.shadows.ShadowValueAnimator.setDurationScale(1f)
+        call(show, "stop")
+
         call(activity, "editPrintFrame")
         Thread.sleep(2000) // prévia da moldura
         shadowOf(android.os.Looper.getMainLooper()).idle()

@@ -54,7 +54,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener, GalleryServer.Source {
+class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener, GalleryServer.Source, PresentationView.Source {
 
     private lateinit var usb: UsbManager
     private lateinit var library: PresetLibrary
@@ -163,6 +163,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     /** O que o slideshow mostra: favoritas (ou todas), da mais antiga para a mais nova. */
     @Volatile
     private var slidePhotos: List<SessionPhoto> = emptyList()
+    private var presentation: PresentationView? = null
     private var slideMode = 0
 
     @Volatile
@@ -253,11 +254,15 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && clientMode) setFullScreen(true)
+        if (hasFocus && (clientMode || presentation != null)) setFullScreen(true)
     }
 
     @Deprecated("Activity sem AndroidX: o botão voltar ainda chega por aqui.")
     override fun onBackPressed() {
+        if (presentation != null) {
+            Toast.makeText(this, "Exibição: toque na tela e segure \"Sair\" para fechar.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (clientMode) {
             Toast.makeText(this, "Modo cliente: segure o cadeado por 2 segundos para sair.", Toast.LENGTH_SHORT).show()
             return
@@ -267,6 +272,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     }
 
     override fun onDestroy() {
+        presentation?.stop()
         unregisterReceiver(usbReceiver)
         main.removeCallbacks(reconnect)
         camera?.shutdown()
@@ -1668,6 +1674,102 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         scaleType = ImageView.ScaleType.FIT_CENTER
     }
 
+    // ---- Exibição em tela cheia no tablet ----
+
+    override fun presentationPhotos(): List<SessionPhoto> = shoot.photos.filter { !it.hidden && (slideMode == 1 || it.favorite) }
+
+    override fun renderForPresentation(photo: SessionPhoto, done: (Bitmap?) -> Unit) {
+        val uri = photo.original ?: return done(null)
+        val look = lookFor(photo)
+        processor.execute {
+            val result = runCatching { Darkroom.preview(this, uri, look) }.getOrNull()
+            main.post { done(result?.display) }
+        }
+    }
+
+    override fun exitPresentation() {
+        val view = presentation ?: return
+        presentation = null
+        view.stop()
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        if (!clientMode) setFullScreen(false)
+        setStatus("Exibição encerrada.")
+    }
+
+    /** O que exibir (favoritas ou todas), por quanto tempo cada foto e se mostra o número. */
+    private fun choosePresentation() {
+        if (!requireLicense()) return
+        val modes = arrayOf("Só as favoritas ♥ (você escolhe o que entra)", "Todas as fotos (menos as escondidas)")
+        val group = android.widget.RadioGroup(this)
+        modes.forEachIndexed { i, text ->
+            group.addView(android.widget.RadioButton(this).apply {
+                id = i + 1
+                this.text = text
+                setTextColor(Palette.TEXT)
+                isChecked = slideMode == i
+            })
+        }
+        val seconds = intArrayOf(4, 6, 10, 15)
+        val saved = prefs().getInt(KEY_PRES_SECONDS, 6)
+        val timeGroup = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.HORIZONTAL }
+        seconds.forEach { sec ->
+            timeGroup.addView(android.widget.RadioButton(this).apply {
+                id = 100 + sec
+                text = "$sec s"
+                setTextColor(Palette.TEXT)
+                isChecked = sec == saved
+            })
+        }
+        val numbers = Switch(this).apply {
+            text = "Mostrar o número da foto no canto"
+            isChecked = prefs().getBoolean(KEY_PRES_NUMBERS, false)
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(label("O tablet vira o telão: as fotos se revezam em tela cheia, com o seu preset e a marca d'água, e cada foto nova entra na hora.", 13f, MUTED).apply {
+                setPadding(0, 0, 0, dp(12))
+            })
+            addView(ui.text("O que aparece", 13f, Palette.TEXT, bold = true))
+            addView(group)
+            addView(ui.text("Tempo de cada foto", 13f, Palette.TEXT, bold = true).apply { setPadding(0, dp(14), 0, 0) })
+            addView(timeGroup)
+            addView(numbers)
+            addView(label("Para sair: toque na tela e segure \"Sair\".", 12f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Exibir no tablet")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Começar") { _, _ ->
+                slideMode = (group.checkedRadioButtonId - 1).coerceIn(0, 1)
+                val sec = (timeGroup.checkedRadioButtonId - 100).takeIf { it in seconds } ?: 6
+                prefs().edit().putInt(KEY_SLIDE_MODE, slideMode).putInt(KEY_PRES_SECONDS, sec).putBoolean(KEY_PRES_NUMBERS, numbers.isChecked).apply()
+                refreshGallery()
+                startPresentation(sec * 1000L, numbers.isChecked)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun startPresentation(intervalMs: Long, showNumbers: Boolean) {
+        closeEditor()
+        closeCrop()
+        exitPresentation()
+        val view = PresentationView(this, ui, this).apply {
+            this.intervalMs = intervalMs
+            this.showNumbers = showNumbers
+        }
+        addContentView(view, android.view.ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        presentation = view
+        setFullScreen(true)
+        view.start()
+        if (presentationPhotos().isEmpty() && slideMode == 0) {
+            Toast.makeText(this, "Ainda não há favoritas: marque ♥ nas fotos (no painel) para elas entrarem na exibição.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun showSlideshow() {
         if (!requireLicense()) return
         val server = startServer() ?: return
@@ -2793,7 +2895,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             }, ui.wrap(12))
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Mostrar ao cliente"))
-                addView(qrButton, ui.matchWidth(48))
+                addView(ui.primary(R.drawable.ic_fullscreen, "Exibir no tablet (tela cheia)") { choosePresentation() }, ui.matchWidth(48))
+                addView(qrButton, ui.matchWidth(48, 8))
                 addView(slideshowButton, ui.matchWidth(48, 8))
                 addView(ui.row(R.drawable.ic_fullscreen, "Modo cliente (tela cheia)") { setClientMode(true) }, ui.matchWidth(48, 8))
                 addView(brandButton, ui.matchWidth(48, 8))
@@ -2888,6 +2991,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val KEY_SLIDE_MODE = "slideMode"
         const val KEY_FRAME = "frame"
         const val KEY_TAB = "tab"
+        const val KEY_PRES_SECONDS = "presSeconds"
+        const val KEY_PRES_NUMBERS = "presNumbers"
 
         /** Lado maior da foto lida para imprimir: sobra para 1800 px do papel 10×15. */
         const val PRINT_SOURCE_PX = 2400
