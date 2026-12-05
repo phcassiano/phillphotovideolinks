@@ -61,6 +61,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private lateinit var sessions: SessionStore
     private lateinit var watermark: Watermark
     private lateinit var printFrame: PrintFrame
+    private lateinit var sales: SalesSettings
+    private lateinit var salesCounter: TextView
     private lateinit var printButton: Button
     private lateinit var printFavoritesButton: Button
     private lateinit var printFrameButton: Button
@@ -204,6 +206,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         sessions = SessionStore(this)
         watermark = Watermark(this)
         printFrame = PrintFrame(this)
+        sales = SalesSettings(this)
         brandSettings = BrandSettings(this)
         license = LicenseManager(this)
         filter = prefs().getInt(KEY_FILTER, 0).coerceIn(FILTERS.indices)
@@ -657,6 +660,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         printFavoritesButton.text = if (queue == 0) "Imprimir favoritas" else "Imprimir favoritas novas ($queue)"
         printFavoritesButton.isEnabled = queue > 0
         val sent = shoot.photos.sumOf { it.printed }
+        salesCounter.text = salesSummary()
         printCounter.text = (if (sent == 0) "Nenhuma impressão nesta sessão" else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão") +
             if (printFrame.viaSelphyApp) " · pelo app SELPHY" else " · pela impressão do Android"
     }
@@ -671,12 +675,16 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val s = shoot
         val frame = printFrame.snapshot(brandSettings.studio, brandSettings.instagram)
         val viaApp = printFrame.viaSelphyApp
+        val tagged = sales.printTag
+        val phone = sales.whatsapp
+        val event = frame.title.ifBlank { s.name }
         setStatus(if (list.size == 1) "Montando a foto na moldura…" else "Montando ${list.size} fotos na moldura…")
         processor.execute {
             val pages = list.mapIndexedNotNull { i, photo ->
                 if (list.size > 1) main.post { setStatus("Montando ${i + 1} de ${list.size}…") }
                 try {
-                    printPage(photo, look, s, frame)?.let { photo to it }
+                    val tag = if (tagged) PrintLayout.Tag(SalesSettings.label(photo.number), SalesSettings.whatsappLink(phone, photo.number, event)) else null
+                    printPage(photo, look, s, frame, tag)?.let { photo to it }
                 } catch (e: Throwable) {
                     DiagLog.add("imprimir: ${photo.name} falhou (${e.javaClass.simpleName}: ${e.message})")
                     System.gc()
@@ -712,14 +720,156 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     }
 
     /** Uma foto montada na moldura e salva em Impressas. Roda no [processor]. */
-    private fun printPage(photo: SessionPhoto, look: Look, s: ShootSession, frame: PrintFrame.Snapshot): Uri? {
+    private fun printPage(photo: SessionPhoto, look: Look, s: ShootSession, frame: PrintFrame.Snapshot, tag: PrintLayout.Tag?): Uri? {
         val uri = prepare(photo, look, s) ?: return null
         val data = PhotoStore.readBytes(this, uri) ?: return null
         val bitmap = PhotoStore.decodePreview(data, PRINT_SOURCE_PX) ?: return null
-        val composed = PrintLayout.compose(bitmap, frame)
+        val composed = PrintLayout.compose(bitmap, frame, tag)
         bitmap.recycle()
         val name = "${photo.base}_impressao_${System.currentTimeMillis() % 100_000}.jpg"
         return PhotoStore.saveJpeg(this, "${s.folder}/Impressas", name, composed).also { composed.recycle() }
+    }
+
+    // ---- Vendas ----
+
+    private fun salesSummary(): String {
+        val count = sales.soldCount(shoot.id)
+        val auto = if (sales.autoPrint) " · ♥ imprime sozinho" else ""
+        return (if (count == 0) "Nenhuma venda nesta sessão" else "Vendido nesta sessão: ${SalesSettings.money(sales.soldCents(shoot.id))} ($count)") + auto
+    }
+
+    /** Escolher o que cobrar: os preços dos ajustes ou outro valor. */
+    private fun showCharge() {
+        if (!sales.hasPix) {
+            Toast.makeText(this, "Coloque a sua chave Pix e o seu nome em Vendas primeiro.", Toast.LENGTH_LONG).show()
+            editSales()
+            return
+        }
+        val prices = sales.priceList()
+        val labels = (prices.map { "${it.label}  ·  ${SalesSettings.money(it.cents)}" } + "Outro valor…").toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Cobrar no Pix")
+            .setItems(labels) { _, which ->
+                if (which < prices.size) showPix(prices[which].label, prices[which].cents) else askAmount()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun askAmount() {
+        val field = EditText(this).apply {
+            hint = "Valor (ex.: 30 ou 27,50)"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Outro valor")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(20), dp(8), dp(20), 0)
+                addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            })
+            .setPositiveButton("Gerar Pix") { _, _ ->
+                val cents = SalesSettings.parseMoney(field.text.toString())
+                if (cents == null || cents <= 0) Toast.makeText(this, "Valor inválido.", Toast.LENGTH_SHORT).show()
+                else showPix("Avulso", cents)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** QR do Pix grande, para o cliente ler no app do banco, e "Recebido" para registrar a venda. */
+    private fun showPix(label: String, cents: Long) {
+        val payload = Pix.payload(sales.pixKey, sales.pixName, sales.pixCity, cents)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+            addView(ui.text(SalesSettings.money(cents), 40f, Palette.GOLD, bold = true).apply { gravity = Gravity.CENTER })
+            addView(ui.text(label, 15f, Palette.TEXT2).apply { gravity = Gravity.CENTER }, ui.wrap(6))
+            addView(ImageView(this@MainActivity).apply {
+                setImageBitmap(QrCode.encode(payload).toBitmap(14))
+                setBackgroundColor(Color.WHITE)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(dp(320), dp(320)).apply { topMargin = dp(16) })
+            addView(ui.text("Abra o app do banco › Pix › Ler QR code\nPara: ${sales.pixName}", 14f, Palette.TEXT2).apply {
+                gravity = Gravity.CENTER
+            }, ui.wrap(14))
+        }
+        AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Recebido ✓") { _, _ ->
+                sales.recordSale(shoot.id, cents)
+                updatePrintButtons()
+                setStatus("Venda registrada: ${SalesSettings.money(cents)} ($label).")
+            }
+            .setNeutralButton("Copiar código") { _, _ ->
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Pix", payload))
+                Toast.makeText(this, "Pix copia e cola copiado.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    /** WhatsApp do QR da foto impressa, chave Pix, preços e as automações do evento. */
+    private fun editSales() {
+        fun field(hint: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            inputType = type
+            setSingleLine()
+        }
+        val whatsapp = field("Seu WhatsApp com DDD (vai no QR da foto)", sales.whatsapp.ifBlank { brandSettings.whatsapp }, InputType.TYPE_CLASS_PHONE)
+        val key = field("Chave Pix (CPF, celular, e-mail ou aleatória)", sales.pixKey)
+        val name = field("Nome de quem recebe (como no banco)", sales.pixName.ifBlank { brandSettings.studio }, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val city = field("Cidade (ex.: Brasília)", sales.pixCity, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val prices = EditText(this).apply {
+            hint = "Um por linha: nome = valor"
+            setText(sales.prices)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+        }
+        fun switch(text: String, on: Boolean) = Switch(this).apply {
+            this.text = text
+            isChecked = on
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        val tag = switch("Imprimir o número da foto e o QR do WhatsApp (\"peça a digital\")", sales.printTag)
+        val auto = switch("Marcar ♥ já manda a foto para a impressora", sales.autoPrint)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(label("Na foto impressa", 13f, Palette.GOLD))
+            addView(whatsapp)
+            addView(tag)
+            addView(auto)
+            addView(label("Pix (a tela de cobrança gera o QR com o valor)", 13f, Palette.GOLD).apply { setPadding(0, dp(18), 0, 0) })
+            addView(key)
+            addView(name)
+            addView(city)
+            addView(label("Preços", 13f, Palette.GOLD).apply { setPadding(0, dp(18), 0, 0) })
+            addView(prices)
+            addView(label("Fica só neste tablet. O Pix é estático: confira no app do banco que o valor caiu antes de tocar em Recebido.", 12f, MUTED).apply {
+                setPadding(0, dp(10), 0, 0)
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Vendas")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Salvar") { _, _ ->
+                sales.whatsapp = whatsapp.text.toString()
+                sales.pixKey = key.text.toString()
+                sales.pixName = name.text.toString()
+                sales.pixCity = city.text.toString()
+                sales.prices = prices.text.toString()
+                sales.printTag = tag.isChecked
+                sales.autoPrint = auto.isChecked
+                updatePrintButtons()
+                if (SalesSettings.parsePrices(sales.prices).isEmpty()) Toast.makeText(this, "Nenhum preço válido. Use o formato: nome = valor", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     /** Moldura da impressão: textos da moldura padrão, arte própria em PNG e para onde mandar. */
@@ -757,7 +907,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             processor.execute {
                 if (ticket != renders.get()) return@execute
                 val source = previewSource ?: samplePhoto()
-                val composed = PrintLayout.compose(PhotoStore.scaled(source, 900), frame)
+                val tag = if (sales.printTag) PrintLayout.Tag("023", SalesSettings.whatsappLink(sales.whatsapp, 23, frame.title)) else null
+                val composed = PrintLayout.compose(PhotoStore.scaled(source, 900), frame, tag)
                 val small = PhotoStore.scaled(composed, 720)
                 composed.recycle()
                 main.post { if (ticket == renders.get()) preview.setImageBitmap(small) }
@@ -1231,6 +1382,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val photo = current ?: return
         photo.favorite = !photo.favorite
         ratingChanged(photo)
+        // Impressão automática: marcou ♥, já vai para a impressora (uma vez por foto).
+        if (photo.favorite && sales.autoPrint && photo.printed == 0) printPhotos(listOf(photo))
     }
 
     private fun toggleHidden(photo: SessionPhoto? = current) {
@@ -2618,12 +2771,19 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         printFavoritesButton = ui.row(R.drawable.ic_favorite, "Imprimir favoritas", chevron = false) { printPhotos(favoritesToPrint()) }
         printFrameButton = ui.row(R.drawable.ic_crop, "Moldura da impressão") { editPrintFrame() }
         printCounter = ui.text("", 12f, Palette.TEXT3)
+        salesCounter = ui.text("", 12f, Palette.TEXT3)
         page().apply {
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_share, "Enviar"))
                 addView(shareButton, ui.matchWidth(50))
                 addView(shareAllButton, ui.matchWidth(48, 8))
             }, ui.wrap())
+            addView(ui.card().apply {
+                addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Vender"))
+                addView(ui.primary(R.drawable.ic_qr_code_2, "Cobrar no Pix") { showCharge() }, ui.matchWidth(48))
+                addView(ui.row(R.drawable.ic_storefront, "Vendas: WhatsApp, Pix e preços") { editSales() }, ui.matchWidth(48, 8))
+                addView(salesCounter, ui.wrap(10))
+            }, ui.wrap(12))
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_print, "Imprimir (Canon Selphy)"))
                 addView(printButton, ui.matchWidth(48))

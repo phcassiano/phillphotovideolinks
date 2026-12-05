@@ -97,7 +97,10 @@ object PrintLayout {
         else -> !photoPortrait
     }
 
-    fun compose(photo: Bitmap, frame: PrintFrame.Snapshot): Bitmap {
+    /** Selo no canto da foto impressa: número da foto e QR (WhatsApp para pedir a digital). */
+    class Tag(val number: String, val qr: String?)
+
+    fun compose(photo: Bitmap, frame: PrintFrame.Snapshot, tag: Tag? = null): Bitmap {
         val portrait = portraitFor(photo.height >= photo.width, frame.portraitArt != null, frame.landscapeArt != null)
         val w = if (portrait) SHORT else LONG
         val h = if (portrait) LONG else SHORT
@@ -109,11 +112,14 @@ object PrintLayout {
             // para nada importante ficar escondido atrás da faixa.
             val scaledArt = Bitmap.createScaledBitmap(art, w, h, true)
             if (scaledArt !== art) art.recycle()
-            drawCover(canvas, photo, window(scaledArt) ?: RectF(0f, 0f, w.toFloat(), h.toFloat()))
+            val window = window(scaledArt) ?: RectF(0f, 0f, w.toFloat(), h.toFloat())
+            drawCover(canvas, photo, window)
             canvas.drawBitmap(scaledArt, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             scaledArt.recycle()
+            tag?.let { drawTag(canvas, window, it) }
         } else {
-            drawDefault(canvas, photo, w, h, frame)
+            val window = drawDefault(canvas, photo, w, h, frame)
+            tag?.let { drawTag(canvas, window, it) }
         }
         return out
     }
@@ -148,7 +154,7 @@ object PrintLayout {
     }
 
     /** Moldura padrão: borda branca fina e uma faixa embaixo com o evento, a data e o @. */
-    private fun drawDefault(canvas: Canvas, photo: Bitmap, w: Int, h: Int, frame: PrintFrame.Snapshot) {
+    private fun drawDefault(canvas: Canvas, photo: Bitmap, w: Int, h: Int, frame: PrintFrame.Snapshot): RectF {
         canvas.drawColor(Color.WHITE)
         val margin = SHORT * 0.045f
         val band = if (h > w) LONG * 0.15f else SHORT * 0.19f
@@ -181,6 +187,49 @@ object PrintLayout {
             canvas.drawRect(center - band * 0.22f, titleY + band * 0.1f, center + band * 0.22f, titleY + band * 0.1f + band * 0.018f, accent)
             canvas.drawText(TextUtils.ellipsize(details.uppercase(Locale("pt", "BR")), detailPaint, usable, TextUtils.TruncateAt.END).toString(), center, titleY + band * 0.33f, detailPaint)
         }
+        return window
+    }
+
+    /**
+     * Selo branco no canto de baixo à direita da foto: "FOTO 023" e, se houver, o QR que abre
+     * o WhatsApp do fotógrafo com o pedido da digital já escrito.
+     */
+    fun drawTag(canvas: Canvas, window: RectF, tag: Tag) {
+        val unit = minOf(canvas.width, canvas.height) / 100f
+        val qr = tag.qr?.let { runCatching { QrCode.encode(it) }.getOrNull() }
+        val qrSize = if (qr != null) unit * 21 else 0f
+        val pad = unit * 1.6f
+        val numberPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF16130D.toInt()
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = unit * 3.4f
+            textAlign = Paint.Align.CENTER
+        }
+        val hintPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF5A554C.toInt()
+            textSize = unit * 2.1f
+            textAlign = Paint.Align.CENTER
+        }
+        val label = "FOTO ${tag.number}"
+        val hint = if (qr != null) "peça a digital" else ""
+        val boxW = maxOf(qrSize, numberPaint.measureText(label), hintPaint.measureText(hint)) + pad * 2
+        val boxH = pad + (if (qr != null) qrSize + pad * 0.6f else 0f) + numberPaint.textSize + (if (hint.isNotEmpty()) hintPaint.textSize * 1.3f else 0f) + pad
+        val right = window.right - unit * 1.8f
+        val bottom = window.bottom - unit * 1.8f
+        val box = RectF(right - boxW, bottom - boxH, right, bottom)
+        canvas.drawRoundRect(box, unit * 1.2f, unit * 1.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        var y = box.top + pad
+        if (qr != null) {
+            val cell = qrSize / (qr.size + 2)
+            val left = box.centerX() - qrSize / 2 + cell
+            val dark = Paint().apply { color = Color.BLACK }
+            for (qy in 0 until qr.size) for (qx in 0 until qr.size) {
+                if (qr.get(qx, qy)) canvas.drawRect(left + qx * cell, y + cell + qy * cell, left + (qx + 1) * cell, y + cell + (qy + 1) * cell, dark)
+            }
+            y += qrSize + pad * 0.6f
+        }
+        canvas.drawText(label, box.centerX(), y + numberPaint.textSize * 0.85f, numberPaint)
+        if (hint.isNotEmpty()) canvas.drawText(hint, box.centerX(), y + numberPaint.textSize + hintPaint.textSize * 1.05f, hintPaint)
     }
 
     /** Preenche [target] com a foto, cortando o que sobrar (centralizado). */

@@ -119,6 +119,22 @@ class ScreenshotTest {
         save(settings.window!!.decorView, "7-ajustes")
         settings.dismiss()
 
+        // Vendas: selo na foto impressa e a tela de cobrança no Pix.
+        SalesSettings(activity).apply {
+            whatsapp = "61 99876-5432"
+            pixKey = "phill@exemplo.com"
+            pixName = "Phill Cassiano"
+            pixCity = "Brasilia"
+        }
+        val printed = PrintLayout.compose(fakePhoto(1800, 1200), PrintFrame.Snapshot("Benza no P10", "06/12/2026", "@phill", null, null),
+            PrintLayout.Tag("023", SalesSettings.whatsappLink("61 99876-5432", 23, "Benza no P10")))
+        File(dir, "10-impressao-com-selo.png").outputStream().use { printed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        call(activity, "showPix", "1 foto impressa", 2500L)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val pix = ShadowDialog.getLatestDialog() as AlertDialog
+        save(pix.window!!.decorView, "11-cobrar-pix")
+        pix.dismiss()
+
         call(activity, "editPrintFrame")
         Thread.sleep(2000) // prévia da moldura
         shadowOf(android.os.Looper.getMainLooper()).idle()
