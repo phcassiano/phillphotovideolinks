@@ -142,16 +142,17 @@ class ScreenshotTest {
             override fun exitPresentation() {}
         }).apply { showNumbers = true }
         // Sem relógio rodando: animações terminam na hora e a foto entra direto.
-        org.robolectric.shadows.ShadowValueAnimator.setDurationScale(0f)
         PresentationView::class.java.getDeclaredField("running").apply { isAccessible = true }.setBoolean(show, true)
         call(show, "show", photos.last())
+        @Suppress("UNCHECKED_CAST")
+        (PresentationView::class.java.getDeclaredField("animators").apply { isAccessible = true }.get(show) as List<android.animation.Animator>)
+            .toList().forEach { it.end() }
         call(show, "showControls")
         shadowOf(android.os.Looper.getMainLooper()).idle()
         show.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
         show.layout(0, 0, root.width, root.height)
         PresentationView::class.java.getDeclaredField("waiting").apply { isAccessible = true }.let { (it.get(show) as View).visibility = View.GONE }
         save(show, "12-exibicao-tablet")
-        org.robolectric.shadows.ShadowValueAnimator.setDurationScale(1f)
         call(show, "stop")
 
         call(activity, "editPrintFrame")
