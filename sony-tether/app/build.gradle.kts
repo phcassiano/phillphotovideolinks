@@ -33,6 +33,20 @@ android {
         }
     }
 
+    // Dois apps do mesmo código: o Revela completo e a Revela Cabine (só a foto e os filtros
+    // para o convidado escolher na hora), que instala ao lado, com ícone e nome próprios.
+    flavorDimensions += "app"
+    productFlavors {
+        create("full") {
+            dimension = "app"
+        }
+        create("cabine") {
+            dimension = "app"
+            applicationIdSuffix = ".cabine"
+            versionNameSuffix = "-cabine"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

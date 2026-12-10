@@ -1,0 +1,82 @@
+package com.phill.sonytether
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/**
+ * Captura da Revela Cabine com uma foto (a de PHOTO, se houver; senão uma de exemplo) e o
+ * filtro escolhido: ./gradlew testCabineReleaseUnitTest --tests '*CabineScreenshot*' -Pscreenshots
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-xhdpi")
+class CabineScreenshotTest {
+
+    @Test
+    fun screens() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val photo = System.getenv("PHOTO")?.let { File(it).readBytes() } ?: run {
+            val b = Bitmap.createBitmap(1800, 1200, Bitmap.Config.ARGB_8888)
+            Canvas(b).drawColor(0xFFE07A4F.toInt())
+            ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        }
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        val root = activity.window.decorView
+        fun save(name: String) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, root.width, root.height)
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        // Fecha o pedido de chave do teste grátis, se abrir.
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        save("cabine-1-vazia")
+
+        activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 1, "Cabine_001.jpg"), photo, null)
+        Thread.sleep(4000) // prévia e miniaturas dos filtros (outra thread)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800))
+        val sepia = CabineFilters.ALL.first { it.id == "sepia" }
+        val choose = CabineActivity::class.java.getDeclaredMethod("choose", CabineFilters.Filter::class.java).apply { isAccessible = true }
+        choose.invoke(activity, sepia)
+        Thread.sleep(2500)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+        save("cabine-2-sepia")
+
+        // Folha com os 6 filtros lado a lado, na mesma foto.
+        val base = PhotoStore.decodePreview(photo, 900)!!
+        val w = base.width
+        val h = base.height
+        val label = 70
+        val sheet = Bitmap.createBitmap(w * 3, (h + label) * 2, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(0xFF0D0D10.toInt())
+        val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF2F2F5.toInt()
+            textSize = 44f
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        }
+        CabineFilters.ALL.forEachIndexed { i, f ->
+            val x = (i % 3) * w
+            val y = (i / 3) * (h + label)
+            val img = CabineFilters.look(f)?.apply(PhotoStore.scaled(base, 900)) ?: base
+            canvas.drawBitmap(img, x.toFloat(), y.toFloat(), null)
+            canvas.drawText(f.name, x + w / 2f, y + h + label * 0.68f, text)
+        }
+        File(dir, "cabine-3-filtros.jpg").outputStream().use { sheet.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }
+}

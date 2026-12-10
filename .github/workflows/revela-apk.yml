@@ -41,11 +41,14 @@ jobs:
       - name: Testes e APK
         run: |
           chmod +x gradlew
-          ./gradlew testReleaseUnitTest lintRelease assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release*.apk Revela.apk
+          ./gradlew testFullReleaseUnitTest lintFullRelease lintCabineRelease assembleRelease --no-daemon
+          cp app/build/outputs/apk/full/release/app-full-release*.apk Revela.apk
+          cp app/build/outputs/apk/cabine/release/app-cabine-release*.apk Revela-Cabine.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: revela-apk
-          path: sony-tether/Revela.apk
+          path: |
+            sony-tether/Revela.apk
+            sony-tether/Revela-Cabine.apk
           if-no-files-found: error

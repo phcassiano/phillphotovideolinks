@@ -155,6 +155,14 @@ Em outras Alpha os passos são parecidos:
    O preset é aplicado sobre o JPEG; de uma foto só RAW o app usa a prévia
    embutida no arquivo, que tem resolução menor.
 
+## Revela Cabine
+
+Segundo app do mesmo código (flavor `cabine`, pacote `com.phill.sonytether.cabine`): só a foto
+em tela cheia e seis filtros prontos (Original, P&B, Sépia, Luz, Filme, Vibrante) para o
+convidado escolher na hora, com Salvar, Enviar e Imprimir. A foto anterior é salva sozinha com
+o filtro escolhido quando chega a próxima. Instala ao lado do Revela. Gerar:
+`./gradlew assembleCabineRelease` (o Revela completo é `assembleFullRelease`).
+
 ## Instalar no tablet
 
 1. Copie o `Revela.apk` para o tablet e abra o arquivo.
