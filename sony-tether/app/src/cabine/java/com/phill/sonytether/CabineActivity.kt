@@ -60,6 +60,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
         /** Arquivo salvo com o filtro (e qual filtro era), para não salvar duas vezes igual. */
         var saved: Uri? = null
         var savedFilter: String? = null
+
+        /** Modo "todos os filtros": a versão salva de cada filtro. */
+        val allSaved = HashMap<String, Uri>()
     }
 
     private lateinit var usb: UsbManager
@@ -68,6 +71,16 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private val ui by lazy { Ui(this) }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+
+    /** Salvar nos 5 filtros roda numa fila própria, para não atrasar o que o convidado vê. */
+    private val exporter = Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("cabine", Context.MODE_PRIVATE) }
+
+    /** Cada foto que chega é salva sozinha em todos os filtros (além do original). */
+    private var allFilters: Boolean
+        get() = prefs.getBoolean("allFilters", false)
+        set(value) = prefs.edit().putBoolean("allFilters", value).apply()
+    private var exporting = 0
     private val renders = AtomicInteger()
 
     private lateinit var session: ShootSession
@@ -145,6 +158,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         main.removeCallbacks(reconnect)
         camera?.shutdown()
         worker.shutdown()
+        exporter.shutdown()
         super.onDestroy()
     }
 
@@ -279,7 +293,13 @@ class CabineActivity : Activity(), CameraSession.Listener {
     }
 
     private fun updateCounter() {
-        counter.text = if (savedCount == 0) "" else "$savedCount ${if (savedCount == 1) "foto salva" else "fotos salvas"}"
+        val saved = if (savedCount == 0) "" else "$savedCount ${if (savedCount == 1) "foto salva" else "fotos salvas"}"
+        val mode = when {
+            !allFilters -> ""
+            exporting > 0 -> "salvando os 5 filtros…"
+            else -> "5 filtros ✓"
+        }
+        counter.text = listOf(saved, mode).filter { it.isNotEmpty() }.joinToString("  ·  ")
     }
 
     private fun highlight() {
@@ -295,7 +315,11 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
     /** Foto nova: a anterior é salva com o filtro escolhido, e a nova aparece com as miniaturas. */
     private fun showShot(shot: Shot) {
-        current?.let { previous -> if (previous.saved == null || previous.savedFilter != previous.filter.id) save(previous, announce = false) }
+        // Com os 5 filtros ligados, a foto anterior já foi (ou está sendo) salva em todos.
+        current?.let { previous ->
+            if (!allFilters && (previous.saved == null || previous.savedFilter != previous.filter.id)) save(previous, announce = false)
+        }
+        if (allFilters) saveAllFilters(shot)
         current = shot
         empty.visibility = View.GONE
         bottomBar.visibility = View.VISIBLE
@@ -347,6 +371,14 @@ class CabineActivity : Activity(), CameraSession.Listener {
             then?.invoke(shot.saved)
             return
         }
+        shot.allSaved[filter.id]?.let { uri ->
+            // Já salva no modo dos 5 filtros: usa esse arquivo.
+            shot.saved = uri
+            shot.savedFilter = filter.id
+            if (announce) Toast.makeText(this, "Salva com ${filter.name} ✓", Toast.LENGTH_SHORT).show()
+            then?.invoke(uri)
+            return
+        }
         worker.execute {
             val full = PhotoStore.decodePreview(shot.data, EXPORT_PX)
             val out = full?.let { CabineFilters.look(filter)?.apply(it) ?: it }
@@ -367,6 +399,48 @@ class CabineActivity : Activity(), CameraSession.Listener {
             }
         }
     }
+
+    /**
+     * Salva a foto em resolução cheia em cada filtro (menos o Original, que já está em
+     * Originais), numa pasta por filtro: "Cabine …/Filtros/Sepia/Cabine_007.jpg".
+     */
+    private fun saveAllFilters(shot: Shot) {
+        exporting++
+        updateCounter()
+        exporter.execute {
+            var done = 0
+            try {
+                val full = PhotoStore.decodePreview(shot.data, EXPORT_PX) ?: return@execute
+                for (f in CabineFilters.ALL) {
+                    val look = CabineFilters.look(f) ?: continue
+                    val out = look.apply(full.copy(Bitmap.Config.ARGB_8888, true))
+                    val uri = PhotoStore.saveJpeg(this, "${session.folder}/Filtros/${folderName(f)}", "${shot.name.substringBeforeLast('.')}.jpg", out)
+                    out.recycle()
+                    if (uri != null) {
+                        done++
+                        main.post { shot.allSaved[f.id] = uri }
+                    }
+                }
+                full.recycle()
+            } catch (e: Throwable) {
+                DiagLog.add("cabine: 5 filtros de ${shot.name} falharam (${e.javaClass.simpleName}: ${e.message})")
+            } finally {
+                main.post {
+                    exporting--
+                    if (done > 0 && shot.saved == null) {
+                        savedCount++
+                        shot.saved = shot.allSaved[shot.filter.id]
+                        shot.savedFilter = shot.saved?.let { shot.filter.id }
+                    }
+                    if (done == 0) Toast.makeText(this, "Não consegui salvar os filtros de ${shot.name}.", Toast.LENGTH_LONG).show()
+                    updateCounter()
+                }
+            }
+        }
+    }
+
+    /** Nome de pasta sem acento nem símbolo: "P&B" → "PB", "Sépia" → "Sepia". */
+    private fun folderName(f: CabineFilters.Filter) = SessionNames.prefix(f.name).replace("_", "")
 
     private fun saveCurrent(announce: Boolean) {
         current?.let { save(it, announce) }
@@ -423,6 +497,19 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 connect()
             }), ui.matchWidth(48))
             addView(ui.text("As fotos ficam em Imagens › Revela › ${session.folder}", 12f, Palette.TEXT3), ui.wrap(8))
+            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Filtros").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(android.widget.Switch(this@CabineActivity).apply {
+                text = "Salvar cada foto nos 5 filtros automaticamente"
+                isChecked = allFilters
+                setTextColor(Palette.TEXT)
+                setOnCheckedChangeListener { _, on ->
+                    allFilters = on
+                    updateCounter()
+                    // Liga no meio do evento: a foto da tela também entra.
+                    if (on) current?.takeIf { it.allSaved.isEmpty() }?.let { saveAllFilters(it) }
+                }
+            })
+            addView(ui.text("P&B, Sépia, Luz, Filme e Vibrante, cada um numa pasta (Filtros › Sepia…). O convidado continua escolhendo o filtro da tela, para enviar ou imprimir.", 12f, Palette.TEXT3), ui.wrap(6))
             addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(title)
             addView(ui.row(R.drawable.ic_crop, if (arts.isEmpty()) "Usar a arte do evento (PNG)…" else "Arte: ${arts.joinToString(" e ")} · trocar…", onClick = close {
