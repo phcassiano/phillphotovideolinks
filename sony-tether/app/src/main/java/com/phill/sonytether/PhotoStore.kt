@@ -29,8 +29,8 @@ object PhotoStore {
     fun saveOriginal(context: Context, folder: String, name: String, data: ByteArray): Uri? =
         save(context, name, mimeType(name), "$FOLDER/$folder/Originais") { it.write(data) }
 
-    fun saveJpeg(context: Context, folder: String, name: String, bitmap: Bitmap): Uri? =
-        save(context, name, "image/jpeg", "$FOLDER/$folder") { bitmap.compress(Bitmap.CompressFormat.JPEG, 93, it) }
+    fun saveJpeg(context: Context, folder: String, name: String, bitmap: Bitmap, quality: Int = 93): Uri? =
+        save(context, name, "image/jpeg", "$FOLDER/$folder") { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
 
     /** Miniatura pelo sistema (rápida, sem ler o arquivo inteiro); se não der, decodifica a foto. */
     fun thumbnail(context: Context, uri: Uri, maxPx: Int): Bitmap? =

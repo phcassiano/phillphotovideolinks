@@ -27,6 +27,13 @@ class SessionPhoto(val number: Int, var name: String) {
     /** Quantas vezes foi mandada para a impressora. */
     var printed = 0
 
+    /** Versão pronta para vender na Fotop e com que visual ela foi feita. */
+    @Volatile
+    var sale: Uri? = null
+
+    @Volatile
+    var saleWith: String? = null
+
     /** Ajustes feitos à mão no editor, por cima do preset. */
     @Volatile
     var edit = PhotoEdit.NONE
@@ -83,7 +90,7 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                 .put("n", p.number).put("name", p.name)
                 .put("original", p.original?.toString()).put("edited", p.edited?.toString())
                 .put("editedWith", p.editedWith).put("rating", p.rating).put("fav", p.favorite)
-                .put("hidden", p.hidden).put("printed", p.printed).put("extras", JSONArray(p.extras.map { it.toString() }))
+                .put("hidden", p.hidden).put("printed", p.printed).put("sale", p.sale?.toString()).put("saleWith", p.saleWith).put("extras", JSONArray(p.extras.map { it.toString() }))
                 .put("w", p.width).put("h", p.height)
                 .apply { if (!p.edit.isEmpty) put("edit", p.edit.toJson()) })
         })
@@ -103,6 +110,8 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                     favorite = p.optBoolean("fav")
                     hidden = p.optBoolean("hidden")
                     printed = p.optInt("printed")
+                    sale = p.optString("sale").takeIf { it.isNotEmpty() && it != "null" }?.let(Uri::parse)
+                    saleWith = p.optString("saleWith").takeIf { it.isNotEmpty() && it != "null" }
                     p.optJSONArray("extras")?.let { a -> for (k in 0 until a.length()) extras += Uri.parse(a.getString(k)) }
                     width = p.optInt("w")
                     height = p.optInt("h")

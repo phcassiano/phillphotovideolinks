@@ -155,6 +155,12 @@ class ScreenshotTest {
         save(show, "12-exibicao-tablet")
         call(show, "stop")
 
+        call(activity, "chooseFotop")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val fotopDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        save(fotopDialog.window!!.decorView, "13-fotop")
+        fotopDialog.dismiss()
+
         call(activity, "editPrintFrame")
         Thread.sleep(2000) // prévia da moldura
         shadowOf(android.os.Looper.getMainLooper()).idle()

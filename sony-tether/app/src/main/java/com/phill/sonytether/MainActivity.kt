@@ -62,6 +62,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private lateinit var watermark: Watermark
     private lateinit var printFrame: PrintFrame
     private lateinit var sales: SalesSettings
+    private lateinit var fotop: FotopSettings
+    private lateinit var fotopCounter: TextView
     private lateinit var salesCounter: TextView
     private lateinit var printButton: Button
     private lateinit var printFavoritesButton: Button
@@ -208,6 +210,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         watermark = Watermark(this)
         printFrame = PrintFrame(this)
         sales = SalesSettings(this)
+        fotop = FotopSettings(this)
         brandSettings = BrandSettings(this)
         license = LicenseManager(this)
         filter = prefs().getInt(KEY_FILTER, 0).coerceIn(FILTERS.indices)
@@ -537,6 +540,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 setThumb(photo, result.thumb)
                 show(photo, result.original, result.display, resetZoom = true)
                 setStatus("${photo.name} pronta${if (look.preset != null) ", com preset" else ""}")
+                autoSale(photo)
             }
         }
     }
@@ -667,6 +671,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         printFavoritesButton.isEnabled = queue > 0
         val sent = shoot.photos.sumOf { it.printed }
         salesCounter.text = salesSummary()
+        fotopCounter.text = fotopSummary()
         printCounter.text = (if (sent == 0) "Nenhuma impressão nesta sessão" else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão") +
             if (printFrame.viaSelphyApp) " · pelo app SELPHY" else " · pela impressão do Android"
     }
@@ -734,6 +739,176 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         bitmap.recycle()
         val name = "${photo.base}_impressao_${System.currentTimeMillis() % 100_000}.jpg"
         return PhotoStore.saveJpeg(this, "${s.folder}/Impressas", name, composed).also { composed.recycle() }
+    }
+
+    // ---- Venda online (Fotop) ----
+
+    /** O visual da versão de venda: preset, edição e recorte, sem a marca d'água (o comprador recebe a foto limpa). */
+    private fun saleLook(photo: SessionPhoto, base: Look = look): Look {
+        val full = lookFor(photo, base)
+        return Look(full.preset, null, "${presetSignature()}|${photo.edit.signature}", full.manual, full.shape)
+    }
+
+    private fun fotopSummary(): String {
+        val ready = shoot.photos.count { it.sale != null && !it.deleted }
+        val stale = shoot.photos.count { it.sale != null && it.saleWith != saleLook(it).signature }
+        val auto = if (fotop.auto) " · entram sozinhas" else ""
+        return when {
+            ready == 0 -> "Nenhuma foto preparada ainda$auto"
+            stale > 0 -> "$ready prontas ($stale com o visual antigo: prepare de novo)$auto"
+            else -> "$ready prontas para a Fotop$auto"
+        } + "\nImagens/${PhotoStore.FOLDER}/${shoot.folder}/${FotopExport.FOLDER}"
+    }
+
+    /** Modo automático: a foto entra (ou sai) da pasta da Fotop conforme as regras escolhidas. */
+    private fun autoSale(photo: SessionPhoto) {
+        if (!fotop.auto || photo.deleted) return
+        if (fotop.wants(photo)) {
+            if (photo.sale == null || photo.saleWith != saleLook(photo).signature) exportForSale(listOf(photo), announce = false)
+        } else if (photo.sale != null) {
+            removeFromSale(photo)
+        }
+    }
+
+    private fun removeFromSale(photo: SessionPhoto) {
+        val uri = photo.sale ?: return
+        photo.sale = null
+        photo.saleWith = null
+        processor.execute { PhotoStore.delete(this, uri) }
+        sessions.save(shoot)
+        updatePrintButtons()
+    }
+
+    /**
+     * Gera (ou refaz, se o visual mudou) a versão de venda: 3000 px no lado maior, JPEG, nome
+     * único sem acento, na pasta Fotop da sessão. Roda no [processor].
+     */
+    private fun exportForSale(list: List<SessionPhoto>, announce: Boolean) {
+        val base = look
+        val s = shoot
+        if (announce) setStatus("Preparando ${list.size} foto(s) para a Fotop…")
+        processor.execute {
+            var done = 0
+            var failed = 0
+            list.forEachIndexed { i, photo ->
+                if (photo.deleted) return@forEachIndexed
+                val look = saleLook(photo, base)
+                if (photo.sale != null && photo.saleWith == look.signature && PhotoStore.canRead(this, photo.sale)) return@forEachIndexed
+                if (announce && list.size > 1) main.post { setStatus("Fotop: ${i + 1} de ${list.size}…") }
+                try {
+                    val data = photo.original?.let { PhotoStore.readBytes(this, it) }
+                    val decoded = data?.let { PhotoStore.decodePreview(it, Darkroom.EXPORT_PX) }
+                    if (decoded == null) {
+                        failed++
+                        return@forEachIndexed
+                    }
+                    val edited = look.apply(decoded)
+                    val (w, h) = FotopExport.targetSize(edited.width, edited.height)
+                    val out = if (w == edited.width && h == edited.height) edited else Bitmap.createScaledBitmap(edited, w, h, true).also { edited.recycle() }
+                    photo.sale?.let { PhotoStore.delete(this, it) }
+                    val uri = PhotoStore.saveJpeg(this, "${s.folder}/${FotopExport.FOLDER}", FotopExport.fileName(s.name, s.created, photo.number), out, FotopExport.QUALITY)
+                    out.recycle()
+                    if (uri != null) {
+                        photo.sale = uri
+                        photo.saleWith = look.signature
+                        done++
+                    } else {
+                        failed++
+                    }
+                } catch (e: Throwable) {
+                    failed++
+                    DiagLog.add("fotop: ${photo.name} falhou (${e.javaClass.simpleName}: ${e.message})")
+                    System.gc()
+                }
+            }
+            main.post {
+                sessions.save(s)
+                updatePrintButtons()
+                if (announce) {
+                    setStatus(
+                        if (failed == 0) "Fotop: $done foto(s) preparadas. Pasta: Imagens/${PhotoStore.FOLDER}/${s.folder}/${FotopExport.FOLDER}"
+                        else "Fotop: $done preparadas, $failed com problema (veja o Diagnóstico).",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Quais fotos vão para a Fotop, se entram sozinhas, e preparar agora. */
+    private fun chooseFotop() {
+        if (!requireLicense()) return
+        val group = android.widget.RadioGroup(this)
+        FotopSettings.MODES.forEachIndexed { i, text ->
+            group.addView(android.widget.RadioButton(this).apply {
+                id = i + 1
+                this.text = text
+                setTextColor(Palette.TEXT)
+                isChecked = fotop.mode == i
+            })
+        }
+        val auto = Switch(this).apply {
+            text = "Preparar sozinho durante o evento (cada foto nova ou marcada entra na hora)"
+            isChecked = fotop.auto
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(label("Gera a pasta Fotop da sessão no padrão da plataforma: JPEG com 3000 px no lado maior, com o seu preset, edições e recorte, sem a sua marca d'água, e nomes únicos sem acento.", 13f, MUTED).apply {
+                setPadding(0, 0, 0, dp(12))
+            })
+            addView(ui.text("Quais fotos", 13f, Palette.TEXT, bold = true))
+            addView(group)
+            addView(auto)
+            addView(label("Esconder uma foto tira ela da pasta. Se você trocar o preset, toque em Preparar de novo para atualizar as que já estavam lá.", 12f, MUTED).apply {
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Preparar para a Fotop")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Preparar agora") { _, _ ->
+                fotop.mode = (group.checkedRadioButtonId - 1).coerceIn(0, 2)
+                fotop.auto = auto.isChecked
+                val wanted = shoot.photos.filter { fotop.wants(it) }
+                // Fotos que saíram da seleção (escondidas, sem ♥…) saem da pasta.
+                shoot.photos.filter { it.sale != null && !fotop.wants(it) }.forEach(::removeFromSale)
+                if (wanted.isEmpty()) {
+                    Toast.makeText(this, "Nenhuma foto nessa seleção ainda.", Toast.LENGTH_LONG).show()
+                    updatePrintButtons()
+                } else {
+                    exportForSale(wanted, announce = true)
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun fotopHelp() {
+        val steps = listOf(
+            "No tablet: abra a Fotop no Chrome e entre no painel do fotógrafo.",
+            "Eventos › Meus eventos › escolha o evento › Fotos e vídeos › Subir fotos.",
+            "Em Tratamento de imagem, escolha \"Não quero nenhum tratamento\" (as fotos já vão com o seu preset).",
+            "Arrastar e soltar › toque na área de fotos e escolha as fotos da pasta Imagens › Revela › ${shoot.folder} › Fotop (dá para selecionar várias).",
+            "No computador: copie a pasta Fotop do tablet pelo cabo e use o Monitoramento de pastas da Fotop, que sobe tudo sozinho.",
+        )
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            steps.forEachIndexed { i, text -> addView(ui.text("${i + 1}.  $text", 14f, Palette.TEXT2), ui.wrap(if (i == 0) 0 else 10)) }
+            addView(label("Os nomes dos arquivos já são únicos por sessão e data: reenviar a mesma foto substitui a anterior, sem duplicar.", 12f, MUTED).apply {
+                setPadding(0, dp(14), 0, 0)
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Como subir na Fotop")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Abrir a Fotop") { _, _ ->
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://fotop.com/photographers"))) }
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
     }
 
     // ---- Vendas ----
@@ -1133,6 +1308,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         rerenderCurrent()
         refreshThumb(photo)
         saveSession()
+        autoSale(photo)
     }
 
     /** Troca os ajustes de uma vez (zerar, colar) e reabre o editor com os sliders no lugar. */
@@ -1294,6 +1470,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                     rerenderCurrent()
                     refreshThumb(photo)
                     saveSession()
+                    autoSale(photo)
                 }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8) })
             }, ui.wrap(10))
         }
@@ -1434,7 +1611,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         if (current === photo) showNeighbor(photo, before)
         // No processador: espera o que já estava sendo feito com a foto (preset, compartilhar) terminar antes.
         processor.execute {
-            val uris = listOfNotNull(photo.original, photo.edited) + photo.extras
+            val uris = listOfNotNull(photo.original, photo.edited, photo.sale) + photo.extras
             val failed = uris.count { !PhotoStore.delete(this, it) }
             main.post {
                 setStatus(
@@ -1467,6 +1644,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     private fun ratingChanged(photo: SessionPhoto) {
         saveSession()
+        autoSale(photo)
         updateRatingBar()
         updateMarks(photo)
         applyFilter()
@@ -2874,6 +3052,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         printFrameButton = ui.row(R.drawable.ic_crop, "Moldura da impressão") { editPrintFrame() }
         printCounter = ui.text("", 12f, Palette.TEXT3)
         salesCounter = ui.text("", 12f, Palette.TEXT3)
+        fotopCounter = ui.text("", 12f, Palette.TEXT3)
         page().apply {
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_share, "Enviar"))
@@ -2881,9 +3060,15 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 addView(shareAllButton, ui.matchWidth(48, 8))
             }, ui.wrap())
             addView(ui.card().apply {
+                addView(ui.cardTitle(R.drawable.ic_upload_file, "Venda online (Fotop)"))
+                addView(ui.row(R.drawable.ic_upload_file, "Preparar fotos para a Fotop") { chooseFotop() }, ui.matchWidth(48))
+                addView(ui.row(R.drawable.ic_storefront, "Como subir na Fotop") { fotopHelp() }, ui.matchWidth(48, 8))
+                addView(fotopCounter, ui.wrap(10))
+            }, ui.wrap(12))
+            addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Vender"))
                 addView(ui.primary(R.drawable.ic_qr_code_2, "Cobrar no Pix") { showCharge() }, ui.matchWidth(48))
-                addView(ui.row(R.drawable.ic_storefront, "Vendas: WhatsApp, Pix e preços") { editSales() }, ui.matchWidth(48, 8))
+                addView(ui.row(R.drawable.ic_storefront, "Vendas: Pix e preços") { editSales() }, ui.matchWidth(48, 8))
                 addView(salesCounter, ui.wrap(10))
             }, ui.wrap(12))
             addView(ui.card().apply {
