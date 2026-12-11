@@ -5,6 +5,7 @@ const net = require("net");
 const tls = require("tls");
 const push = require("./_push.js");
 const LEGAL = require("../legal.js");
+const pay = require("./_pay.js");
 if (process.env.VERCEL_ENV === "production" && !LEGAL.completo) {
   console.warn(JSON.stringify({ level: "warn", event: "legal_incompleto", faltando: LEGAL.faltando, onde: "nos-dois/site/legal.js" }));
 }
@@ -240,13 +241,84 @@ async function spaceExtras(st, id) {
 }
 function deviceLabel(s) { return String(s || "").replace(/[^\p{L}\p{N} ·.\-()]/gu, "").slice(0, 40) || "Aparelho"; }
 
+// ----- Pagamento Premium (Pix com ativação imediata). Ver _pay.js -----
+// Soma meses ao plano a partir do que vencer por último (hoje, teste ou Premium atual). 31/jan + 1 mês = 28/fev.
+function extendUntil(p, months) {
+  const base = Math.max(Date.now(), p.premiumUntil || 0, p.trialEnds || 0);
+  const until = new Date(base); const day = until.getDate();
+  until.setMonth(until.getMonth() + months);
+  if (until.getDate() !== day) until.setDate(0);
+  return until.getTime();
+}
+const payPublic = (ref, c) => ({ ref, plan: c.plan, cents: c.cents, months: c.months, status: c.status, via: c.via || "pix", createdAt: c.createdAt, paidAt: c.paidAt || null, expiresAt: c.expiresAt || null });
+async function recordPayment(st, id, ref, charge) {
+  await redis(st, ["SET", `nd:pay:${ref}`, JSON.stringify(charge)], ["LPUSH", `nd:${id}:pays`, ref], ["LTRIM", `nd:${id}:pays`, "0", "49"]);
+}
+// Confirma um pagamento uma única vez (o webhook pode chegar repetido, e a consulta do app pode chegar junto).
+async function settlePayment(st, ref, via) {
+  const LK = `nd:pay:${ref}:lock`;
+  const [got] = await redis(st, ["SET", LK, "1", "NX", "PX", "15000"]);
+  if (got !== "OK") return { busy: true };
+  try {
+    const [raw] = await redis(st, ["GET", `nd:pay:${ref}`]);
+    let c = null; try { c = raw ? JSON.parse(raw) : null; } catch {}
+    if (!c || !c.space) return { missing: true };
+    if (c.status === "paid") return { already: true, charge: c };
+    const PL = `nd:${c.space}:plan`, SL = `${PL}:lock`;
+    for (let i = 0; i < 20; i++) { const [ok] = await redis(st, ["SET", SL, "1", "NX", "PX", "10000"]); if (ok === "OK") break; await new Promise((r) => setTimeout(r, 250)); if (i === 19) return { busy: true }; }
+    try {
+      const [planRaw] = await redis(st, ["GET", PL]);
+      const now = Date.now();
+      if (planRaw) {
+        let p = {}; try { p = JSON.parse(planRaw); } catch {}
+        p.premiumUntil = extendUntil(p, c.months); p.lastPay = ref;
+        c = { ...c, status: "paid", paidAt: now, via, premiumUntil: p.premiumUntil };
+        await redis(st, ["SET", PL, JSON.stringify(p)], ["SET", `nd:pay:${ref}`, JSON.stringify(c)]);
+      } else {
+        // casal fundador já tem tudo liberado: registra o pagamento para devolução manual
+        c = { ...c, status: "paid", paidAt: now, via, note: "fundador" };
+        await redis(st, ["SET", `nd:pay:${ref}`, JSON.stringify(c)]);
+      }
+      log("warn", "pagamento_confirmado", { plan: c.plan, via });
+      return { paid: true, charge: c };
+    } finally { await redis(st, ["DEL", SL]).catch(() => {}); }
+  } finally { await redis(st, ["DEL", LK]).catch(() => {}); }
+}
+// Aviso do gateway (POST /api/pagamento). Idempotente: cada evento é processado uma vez.
+async function payWebhook(req, res, rawBody) {
+  res.setHeader("cache-control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
+  const pv = pay.provider(); const st = storage();
+  if (!pv || !st) return res.status(404).json({ error: "Pagamento automático desligado." });
+  const ev = await pv.verifyWebhook(req, rawBody);
+  if (!ev) { log("warn", "webhook_recusado", { provider: pv.name }); return res.status(401).json({ error: "Assinatura inválida." }); }
+  const EK = `nd:payevt:${sha(pv.name + ":" + ev.eventId)}`;
+  const [first] = await redis(st, ["SET", EK, "1", "NX", "EX", String(30 * 86400)]);
+  if (first !== "OK") return res.status(200).json({ ok: true, duplicate: true });
+  try {
+    const [ref] = await redis(st, ["GET", `nd:paypid:${ev.providerId}`]);
+    if (!ref) return res.status(200).json({ ok: true, ignored: true });
+    const status = await pv.getStatus(ev.providerId); // confere na fonte, não no aviso
+    if (status === "paid") { const r = await settlePayment(st, ref, "webhook"); if (r.busy) throw new Error("ocupado"); }
+    else if (status === "expired" || status === "refunded") {
+      const [raw] = await redis(st, ["GET", `nd:pay:${ref}`]); let c = null; try { c = JSON.parse(raw); } catch {}
+      if (c && c.status === "pending") await redis(st, ["SET", `nd:pay:${ref}`, JSON.stringify({ ...c, status })]);
+    }
+    return res.status(200).json({ ok: true });
+  } catch (e) {
+    await redis(st, ["DEL", EK]).catch(() => {}); // o gateway tenta de novo
+    log("error", "webhook_falhou", { provider: pv.name, msg: String(e.message).slice(0, 80) });
+    return res.status(500).json({ error: "Tente de novo." });
+  }
+}
+
 module.exports = async (req, res) => {
   res.setHeader("cache-control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
   let body = req.body || {};
   if (typeof body === "string") { try { body = JSON.parse(body || "{}"); } catch { return res.status(400).json({ error: "JSON inválido." }); } }
   const st = storage();
-  if (body.op === "ping") return res.status(200).json({ ok: true, storage: !!st, contact: contactInfo(), features: { email: mailOn() }, legal: { completo: LEGAL.completo } });
+  if (body.op === "ping") return res.status(200).json({ ok: true, storage: !!st, contact: contactInfo(), features: { email: mailOn(), pay: !!pay.provider() }, prices: { m: pay.PRICES.m.cents, y: pay.PRICES.y.cents }, legal: { completo: LEGAL.completo } });
   if (!st) return res.status(503).json({ error: "Armazenamento não configurado." });
 
   try {
@@ -417,12 +489,11 @@ module.exports = async (req, res) => {
         else {
           try {
             let p = {}; try { p = JSON.parse(planRaw); } catch {}
-            const base = Math.max(Date.now(), p.premiumUntil || 0, p.trialEnds || 0);
-            const until = new Date(base); const day = until.getDate();
-            until.setMonth(until.getMonth() + (act.months === 12 ? 12 : 1));
-            if (until.getDate() !== day) until.setDate(0); // 31/jan + 1 mês = 28/fev, não 3/mar
-            p.premiumUntil = until.getTime(); p.lastCode = code;
+            const months = act.months === 12 ? 12 : 1;
+            p.premiumUntil = extendUntil(p, months); p.lastCode = code;
             await redis(st, ["SET", PL, JSON.stringify(p)], ["SET", `nd:act:${code}`, JSON.stringify({ ...act, usedAt: Date.now(), space: id })]);
+            const plan = months === 12 ? "y" : "m";
+            await recordPayment(st, id, "c" + crypto.randomBytes(8).toString("hex"), { space: id, plan, months, cents: pay.PRICES[plan].cents, status: "paid", via: "codigo", createdAt: Date.now(), paidAt: Date.now(), premiumUntil: p.premiumUntil });
             out = [200, { plan: planStatus(JSON.stringify(p)) }];
           } catch (e) { await redis(st, ["DEL", CL]).catch(() => {}); throw e; }
         }
@@ -514,6 +585,51 @@ module.exports = async (req, res) => {
       return res.status(200).json({ key: newKey });
     }
 
+    // ----- Checkout Pix automático -----
+    if (body.op === "checkout") {
+      const pv = pay.provider();
+      if (!pv) return res.status(503).json({ error: "O pagamento automático ainda não está ligado. Use o Pix com código de ativação.", manual: true });
+      const planKey = body.plan === "m" ? "m" : "y"; const price = pay.PRICES[planKey];
+      const [planRaw, recent] = await redis(st, ["GET", PL], ["LRANGE", `nd:${id}:pays`, "0", "9"]);
+      if (!planRaw) return res.status(409).json({ error: "Este espaço já tem tudo liberado (casal fundador)." });
+      // Reaproveita uma cobrança pendente do mesmo plano que ainda não venceu (evita QR em dobro).
+      for (const ref of recent || []) {
+        const [raw] = await redis(st, ["GET", `nd:pay:${ref}`]); let c = null; try { c = JSON.parse(raw); } catch {}
+        if (c && c.status === "pending" && c.plan === planKey && c.expiresAt > Date.now() + 120000) return res.status(200).json({ ...payPublic(ref, c), copyPaste: c.copyPaste, qrImage: c.qrImage || null });
+      }
+      const RL = `nd:${id}:payrl`; const [n] = await redis(st, ["INCR", RL], ["EXPIRE", RL, "3600"]);
+      if (n > 10) return res.status(429).json({ error: "Muitas cobranças em pouco tempo. Tente de novo em 1 hora." });
+      const ref = "p" + crypto.randomBytes(10).toString("hex");
+      let ch;
+      try { ch = await pv.createPix({ cents: price.cents, ref, description: `Nós Dois Premium ${price.label}`, expiresInSec: 30 * 60 }); }
+      catch (e) { log("error", "checkout_falhou", { provider: pv.name, msg: String(e.message).slice(0, 80) }); return res.status(502).json({ error: "Não deu para gerar o Pix agora. Tente de novo ou use o Pix com código de ativação.", manual: true }); }
+      const charge = { space: id, plan: planKey, months: price.months, cents: price.cents, status: "pending", via: "pix", provider: pv.name, providerId: ch.providerId, copyPaste: ch.copyPaste, qrImage: ch.qrImage || null, createdAt: Date.now(), expiresAt: ch.expiresAt };
+      await recordPayment(st, id, ref, charge);
+      await redis(st, ["SET", `nd:paypid:${ch.providerId}`, ref, "EX", String(90 * 86400)]);
+      return res.status(200).json({ ...payPublic(ref, charge), copyPaste: charge.copyPaste, qrImage: charge.qrImage });
+    }
+    if (body.op === "payStatus") {
+      const ref = String(body.ref || "");
+      if (!/^p[a-f0-9]{20}$/.test(ref)) return res.status(400).json({ error: "Cobrança inválida." });
+      const [raw] = await redis(st, ["GET", `nd:pay:${ref}`]); let c = null; try { c = JSON.parse(raw); } catch {}
+      if (!c || c.space !== id) return res.status(404).json({ error: "Cobrança não encontrada." });
+      const pv = pay.provider();
+      // Se o aviso do gateway atrasar, a consulta do app confirma direto na fonte.
+      if (c.status === "pending" && pv && c.provider === pv.name) {
+        let stt = "pending"; try { stt = await pv.getStatus(c.providerId); } catch {}
+        if (stt === "paid") { const r = await settlePayment(st, ref, "consulta"); if (r.charge) c = r.charge; }
+        else if (c.expiresAt < Date.now()) c = { ...c, status: "expired" };
+      }
+      const [planRaw] = await redis(st, ["GET", PL]);
+      return res.status(200).json({ ...payPublic(ref, c), plan: planStatus(planRaw), planKey: c.plan });
+    }
+    if (body.op === "payments") {
+      const [refs] = await redis(st, ["LRANGE", `nd:${id}:pays`, "0", "19"]);
+      const vals = refs && refs.length ? (await redis(st, ["MGET", ...refs.map((r) => `nd:pay:${r}`)]))[0] : [];
+      const list = (refs || []).map((r, i) => { try { const c = JSON.parse(vals[i]); return payPublic(r, c.status === "pending" && c.expiresAt < Date.now() ? { ...c, status: "expired" } : c); } catch { return null; } }).filter(Boolean);
+      return res.status(200).json({ payments: list });
+    }
+
     // Avisos no celular do outro (Web Push). Cada aparelho guarda a própria inscrição.
     const P = `nd:${id}:push`;
     if (body.op === "subscribe") {
@@ -558,9 +674,14 @@ module.exports = async (req, res) => {
 
     if (body.op === "wipe") {
       const ex = await spaceExtras(st, id);
+      const [prefs] = await redis(st, ["LRANGE", `nd:${id}:pays`, "0", "49"]);
+      for (const ref of prefs || []) {
+        const [raw] = await redis(st, ["GET", `nd:pay:${ref}`]); let c = null; try { c = JSON.parse(raw); } catch {}
+        if (c) await redis(st, ["SET", `nd:pay:${ref}`, JSON.stringify({ plan: c.plan, months: c.months, cents: c.cents, status: c.status, via: c.via, provider: c.provider || null, providerId: c.providerId || null, createdAt: c.createdAt, paidAt: c.paidAt || null, space: null })]);
+      }
       await redis(st, ["DEL", H, V, PL, `${PL}:lock`, `nd:${id}:push`, `nd:${id}:nrl`, `nd:${id}:dev`, `nd:${id}:auth`,
         `nd:${id}:code:a`, `nd:${id}:code:b`, `nd:${id}:cp:a`, `nd:${id}:cp:b`, `nd:${id}:rc:a`, `nd:${id}:rc:b`, `nd:${id}:ml:a`, `nd:${id}:ml:b`,
-        ...ex.legacy.map((c) => `nd:code:${c}`), ...ex.cp.map((i) => `nd:ch:${i}`), ...ex.rc.map((h) => `nd:rc:${h}`), ...ex.ml.map((i) => `nd:ml:${i}`)]);
+        `nd:${id}:pays`, `nd:${id}:payrl`, ...ex.legacy.map((c) => `nd:code:${c}`), ...ex.cp.map((i) => `nd:ch:${i}`), ...ex.rc.map((h) => `nd:rc:${h}`), ...ex.ml.map((i) => `nd:ml:${i}`)]);
       return res.status(200).json({ ok: true });
     }
 
@@ -600,3 +721,4 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: "Erro no servidor. Tente de novo em instantes." });
   }
 };
+module.exports.payWebhook = payWebhook;

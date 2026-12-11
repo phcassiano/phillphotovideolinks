@@ -32,6 +32,18 @@ Variáveis de ambiente no Vercel (Settings › Environment Variables):
 | `NOS_DOIS_WHATSAPP` | Seu WhatsApp com DDI e DDD, ex.: `5511999990000`. Vira o botão "Falar no WhatsApp". |
 | `NOS_DOIS_PIX` | Sua chave Pix, mostrada com botão de copiar. |
 
+### Pix automático pelo app (preparado, desligado)
+Preços vêm do servidor (`api/_pay.js`): **R$ 9,90/mês** e **R$ 69,90/ano** para o casal. Sem gateway configurado, o app mostra só o fluxo manual acima (Pix + comprovante + código).
+
+Quando houver um gateway escolhido, o fluxo fica: "Pagar com Pix agora" → QR/copia-e-cola → o app consulta o status a cada 4 s → o gateway avisa em **`/api/pagamento`** (webhook) → o Premium libera sozinho para os dois. O webhook confere a assinatura, ignora eventos repetidos e **sempre reconsulta o status no gateway** antes de liberar. Histórico em Ajustes → Histórico de pagamentos. Aviso de renovação quando faltam 7 dias (não há cobrança automática).
+
+| Nome | Para quê |
+|---|---|
+| `NOS_DOIS_PAY_PROVIDER` | Nome do adaptador do gateway. Vazio = desligado. `fake` só funciona fora de produção (testes). |
+| `NOS_DOIS_PAY_WEBHOOK_SECRET` | Segredo do webhook (16+ caracteres), conforme o gateway. |
+
+Para ligar um gateway real falta: escolher o gateway, criar o adaptador em `api/_pay.js` (`createPix`, `getStatus`, `verifyWebhook`) e cadastrar a URL `https://SEU_DOMINIO/api/pagamento` no painel dele.
+
 ## Privacidade e termos
 - `/privacidade` e `/termos` leem os dados do responsável de **um único arquivo: `legal.js`** (nome ou razão social, CPF/CNPJ e e-mail). Preencha e publique.
 - Enquanto estiver vazio, as páginas mostram um aviso neutro (sem colchetes e sem dados inventados), o painel `/admin` mostra um alerta e o servidor registra `legal_incompleto` no log de produção. `npm run check:prod` (em `nos-dois/`) falha listando o que falta.
@@ -56,7 +68,7 @@ Variáveis de ambiente no Vercel (Settings › Environment Variables):
 - Dados gravados passam por limpeza de chaves perigosas (`__proto__`, `constructor`, `prototype`) e limite de profundidade.
 
 ## Testes
-Em `nos-dois/`: `npm test` (datas em três fusos, servidor com Redis em memória) e `npm run check` (cópia do index.html, textos provisórios, sintaxe, dados legais). Não há dependências para instalar.
+Em `nos-dois/`: `npm test` (datas em três fusos, servidor com Redis em memória, pagamentos com gateway simulado, dados da demo) e `npm run check` (cópia do index.html, textos provisórios, sintaxe, dados legais). Não há dependências para instalar.
 
 ## Limites atuais
 - Sem login por conta: o acesso é pelos códigos de entrada.

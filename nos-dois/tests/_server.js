@@ -55,7 +55,7 @@ function setup(env = {}) {
     let status = 200, out;
     const res = { setHeader() {}, status(c) { status = c; return this; }, json(o) { out = o; return this; } };
     await handler({ method: "POST", body, headers: { "x-real-ip": ip || "10.0.0." + ipN, host: "nos-dois.test" } }, res);
-    return { status, ...out };
+    return { status, ...out, _http: status };
   };
   return { call, mem, sent, newIp: () => "10.0.1." + ipN++ };
 }
