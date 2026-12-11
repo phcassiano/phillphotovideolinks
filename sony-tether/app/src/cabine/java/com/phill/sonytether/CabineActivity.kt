@@ -81,6 +81,20 @@ class CabineActivity : Activity(), CameraSession.Listener {
         get() = prefs.getBoolean("allFilters", false)
         set(value) = prefs.edit().putBoolean("allFilters", value).apply()
     private var exporting = 0
+
+    /** A tela gira conforme a foto; desligado, fica sempre deitada (tablet num suporte). */
+    private var autoRotate: Boolean
+        get() = prefs.getBoolean("autoRotate", true)
+        set(value) {
+            prefs.edit().putBoolean("autoRotate", value).apply()
+            applyRotation()
+        }
+
+    private fun applyRotation() {
+        val shown = current?.preview
+        if (!autoRotate) PhotoOrientation.release(this, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        else if (shown != null) PhotoOrientation.follow(this, shown.width, shown.height)
+    }
     private val renders = AtomicInteger()
 
     private lateinit var session: ShootSession
@@ -131,6 +145,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
         immersive()
+        applyRotation()
 
         val events = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -331,7 +346,12 @@ class CabineActivity : Activity(), CameraSession.Listener {
             val preview = PhotoStore.decodePreview(shot.data, PREVIEW_PX) ?: return@execute
             shot.preview = preview
             shot.rendered[CabineFilters.ALL[0].id] = preview
-            main.post { if (current === shot && ticket == renders.get()) photo.setImageBitmap(preview) }
+            main.post {
+                if (current === shot && ticket == renders.get()) {
+                    photo.setImageBitmap(preview)
+                    applyRotation()
+                }
+            }
             val small = PhotoStore.scaled(preview, THUMB_PX)
             for (f in CabineFilters.ALL) {
                 val thumb = CabineFilters.look(f)?.apply(PhotoStore.scaled(small, THUMB_PX)) ?: small
@@ -497,6 +517,13 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 connect()
             }), ui.matchWidth(48))
             addView(ui.text("As fotos ficam em Imagens › Revela › ${session.folder}", 12f, Palette.TEXT3), ui.wrap(8))
+            addView(android.widget.Switch(this@CabineActivity).apply {
+                text = "Girar a tela conforme a foto (vertical em pé, horizontal deitada)"
+                isChecked = autoRotate
+                setTextColor(Palette.TEXT)
+                setPadding(0, dp(14), 0, dp(4))
+                setOnCheckedChangeListener { _, on -> autoRotate = on }
+            })
             addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Filtros").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(android.widget.Switch(this@CabineActivity).apply {
                 text = "Salvar cada foto nos 5 filtros automaticamente"

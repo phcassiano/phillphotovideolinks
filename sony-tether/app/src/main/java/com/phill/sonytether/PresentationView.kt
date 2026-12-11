@@ -34,6 +34,9 @@ class PresentationView(context: Context, private val ui: Ui, private val source:
         fun renderForPresentation(photo: SessionPhoto, done: (Bitmap?) -> Unit)
 
         fun exitPresentation()
+
+        /** A foto que acabou de entrar (para a tela girar conforme ela). */
+        fun onPresentationPhoto(bitmap: Bitmap) {}
     }
 
     var intervalMs = 6000L
@@ -195,6 +198,7 @@ class PresentationView(context: Context, private val ui: Ui, private val source:
             val back = images[1 - front]
             val old = images[front]
             back.setImageBitmap(bitmap)
+            source.onPresentationPhoto(bitmap)
             animators.forEach { it.cancel() }
             animators.clear()
             animators += ObjectAnimator.ofFloat(back, View.ALPHA, back.alpha, 1f).setDuration(FADE_MS)

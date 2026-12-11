@@ -79,4 +79,30 @@ class CabineScreenshotTest {
         }
         File(dir, "cabine-3-filtros.jpg").outputStream().use { sheet.compress(Bitmap.CompressFormat.JPEG, 90, it) }
     }
+
+    /** Foto vertical: a cabine pede a tela em pé e a foto ocupa a tela. */
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun verticalPhoto() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val source = System.getenv("PHOTO")?.let { File(it).readBytes() }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+            ?: Bitmap.createBitmap(1800, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFE07A4F.toInt()) }
+        // Recorta um retrato (2:3) do meio da foto de exemplo.
+        val w = source.height * 2 / 3
+        val portrait = Bitmap.createBitmap(source, (source.width - w) / 2, 0, w, source.height)
+        val data = ByteArrayOutputStream().also { portrait.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 1, "Cabine_002.jpg"), data, null)
+        Thread.sleep(4000)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800))
+        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, activity.requestedOrientation)
+        val root = activity.window.decorView
+        root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, root.width, root.height)
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        File(dir, "cabine-4-vertical.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 }

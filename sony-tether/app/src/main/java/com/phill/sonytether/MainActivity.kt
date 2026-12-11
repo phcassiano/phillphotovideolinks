@@ -574,6 +574,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         currentOriginal = original
         currentShown = display
         viewer.setImage(display, viewWidth(photo), resetZoom = resetZoom || changed)
+        if (clientMode) followCurrentPhoto()
         if (changed) presetStrip.setPhoto(original)
         emptyState.visibility = View.GONE
         highlightTiles()
@@ -1865,10 +1866,27 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         }
     }
 
+    override fun onPresentationPhoto(bitmap: Bitmap) {
+        if (autoRotate) PhotoOrientation.follow(this, bitmap.width, bitmap.height)
+    }
+
+    /** Nos modos de mostrar fotos, a tela gira conforme a foto (vertical em pé, horizontal deitada). */
+    private var autoRotate: Boolean
+        get() = prefs().getBoolean(KEY_AUTO_ROTATE, true)
+        set(value) = prefs().edit().putBoolean(KEY_AUTO_ROTATE, value).apply()
+
+    /** Gira para a foto da tela no modo cliente; fora dos modos de mostrar, a tela volta a ser livre. */
+    private fun followCurrentPhoto() {
+        val shown = currentShown
+        if ((clientMode || presentation != null) && autoRotate && shown != null) PhotoOrientation.follow(this, shown.width, shown.height)
+        else if (!clientMode && presentation == null) PhotoOrientation.release(this)
+    }
+
     override fun exitPresentation() {
         val view = presentation ?: return
         presentation = null
         view.stop()
+        followCurrentPhoto()
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         if (!clientMode) setFullScreen(false)
         setStatus("Exibição encerrada.")
@@ -1898,6 +1916,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 isChecked = sec == saved
             })
         }
+        val rotate = Switch(this).apply {
+            text = "Girar a tela conforme a foto (vertical em pé, horizontal deitada)"
+            isChecked = autoRotate
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(10), 0, dp(4))
+        }
         val numbers = Switch(this).apply {
             text = "Mostrar o número da foto no canto"
             isChecked = prefs().getBoolean(KEY_PRES_NUMBERS, false)
@@ -1915,6 +1939,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             addView(ui.text("Tempo de cada foto", 13f, Palette.TEXT, bold = true).apply { setPadding(0, dp(14), 0, 0) })
             addView(timeGroup)
             addView(numbers)
+            addView(rotate)
             addView(label("Para sair: toque na tela e segure \"Sair\".", 12f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
         }
         AlertDialog.Builder(this)
@@ -1924,6 +1949,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 slideMode = (group.checkedRadioButtonId - 1).coerceIn(0, 1)
                 val sec = (timeGroup.checkedRadioButtonId - 100).takeIf { it in seconds } ?: 6
                 prefs().edit().putInt(KEY_SLIDE_MODE, slideMode).putInt(KEY_PRES_SECONDS, sec).putBoolean(KEY_PRES_NUMBERS, numbers.isChecked).apply()
+                autoRotate = rotate.isChecked
                 refreshGallery()
                 startPresentation(sec * 1000L, numbers.isChecked)
             }
@@ -2295,6 +2321,16 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 "Segurar a foto: vê sem o preset",
                 "Segurar uma miniatura: esconder ou apagar",
             )) addView(ui.text("•  $tip", 13f, Palette.TEXT2), ui.wrap(6))
+            addView(Switch(this@MainActivity).apply {
+                text = "No modo cliente e na exibição, girar a tela conforme a foto"
+                isChecked = autoRotate
+                setTextColor(Palette.TEXT)
+                setPadding(0, dp(18), 0, dp(4))
+                setOnCheckedChangeListener { _, on ->
+                    autoRotate = on
+                    followCurrentPhoto()
+                }
+            })
             addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 22))
             addView(ui.text("Revela ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(14))
         }
@@ -2405,6 +2441,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         viewer.frame = if (on) 0 else frameIndex
         updateRatingBar()
         setFullScreen(on)
+        followCurrentPhoto()
         if (on) Toast.makeText(this, "Modo cliente. Para sair, segure o cadeado por 2 segundos.", Toast.LENGTH_LONG).show()
     }
 
@@ -3178,6 +3215,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val KEY_TAB = "tab"
         const val KEY_PRES_SECONDS = "presSeconds"
         const val KEY_PRES_NUMBERS = "presNumbers"
+        const val KEY_AUTO_ROTATE = "autoRotate"
 
         /** Lado maior da foto lida para imprimir: sobra para 1800 px do papel 10×15. */
         const val PRINT_SOURCE_PX = 2400
