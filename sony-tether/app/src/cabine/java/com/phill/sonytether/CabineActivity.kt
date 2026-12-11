@@ -1,0 +1,808 @@
+package com.phill.sonytether
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Revela Cabine: a foto aparece grande assim que é tirada e o convidado escolhe o filtro na
+ * hora, tocando nas miniaturas. Quando chega a foto seguinte, a anterior é salva sozinha com o
+ * filtro escolhido; Salvar, Compartilhar e Imprimir ficam à mão.
+ */
+class CabineActivity : Activity(), CameraSession.Listener {
+
+    /** A foto da tela: o original, a prévia, as miniaturas de cada filtro e o que já foi salvo. */
+    private class Shot(val number: Int, val name: String, val original: Uri?, val data: ByteArray) {
+        var preview: Bitmap? = null
+        val thumbs = HashMap<String, Bitmap>()
+        val rendered = HashMap<String, Bitmap>()
+        var filter: CabineFilters.Filter = CabineFilters.ALL[0]
+
+        /** Arquivo salvo com o filtro (e qual filtro era), para não salvar duas vezes igual. */
+        var saved: Uri? = null
+        var savedFilter: String? = null
+
+        /** Modo "todos os filtros": a versão salva de cada filtro. */
+        val allSaved = HashMap<String, Uri>()
+
+        /** Outros arquivos desta foto: o RAW (no RAW+JPEG) e a página montada para imprimir. */
+        val extras = ArrayList<Uri>()
+
+        /** Apagada: o que ainda estiver sendo salvo dela é apagado assim que termina. */
+        @Volatile var deleted = false
+    }
+
+    private lateinit var usb: UsbManager
+    private lateinit var license: LicenseManager
+    private lateinit var printFrame: PrintFrame
+    private val ui by lazy { Ui(this) }
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+
+    /** Salvar nos 5 filtros roda numa fila própria, para não atrasar o que o convidado vê. */
+    private val exporter = Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("cabine", Context.MODE_PRIVATE) }
+
+    /** Cada foto que chega é salva sozinha em todos os filtros (além do original). */
+    private var allFilters: Boolean
+        get() = prefs.getBoolean("allFilters", false)
+        set(value) = prefs.edit().putBoolean("allFilters", value).apply()
+    private var exporting = 0
+
+    /** A tela gira conforme a foto; desligado, fica sempre deitada (tablet num suporte). */
+    private var autoRotate: Boolean
+        get() = prefs.getBoolean("autoRotate", true)
+        set(value) {
+            prefs.edit().putBoolean("autoRotate", value).apply()
+            applyRotation()
+        }
+
+    private fun applyRotation() {
+        val shown = current?.preview
+        if (!autoRotate) PhotoOrientation.release(this, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        else if (shown != null) PhotoOrientation.follow(this, shown.width, shown.height)
+    }
+    private val renders = AtomicInteger()
+
+    private lateinit var session: ShootSession
+    private var camera: CameraSession? = null
+    private var askedPermissionFor: String? = null
+    private var current: Shot? = null
+    private var savedCount = 0
+    private var deletedNumber = -1
+
+    private lateinit var photo: ImageView
+    private lateinit var flash: View
+    private lateinit var filterName: TextView
+    private lateinit var empty: LinearLayout
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var counter: TextView
+    private lateinit var bottomBar: LinearLayout
+    private val cards = ArrayList<Pair<CabineFilters.Filter, FrameLayout>>()
+
+    private val reconnect = Runnable { tryReconnect() }
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                ACTION_USB_PERMISSION -> {
+                    val device = intent.usbDevice() ?: return
+                    if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) open(device)
+                    else setStatus(false, "Acesso à câmera não autorizado")
+                }
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> scheduleReconnect(500)
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    val device = intent.usbDevice() ?: return
+                    if (device.deviceName == askedPermissionFor) askedPermissionFor = null
+                    if (device.deviceName == camera?.device?.deviceName) camera?.shutdown()
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        DiagLog.install(applicationContext)
+        usb = getSystemService(Context.USB_SERVICE) as UsbManager
+        license = LicenseManager(this)
+        printFrame = PrintFrame(this)
+        val now = Date()
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH'h'mm", Locale.US).format(now)
+        session = ShootSession("cabine-${now.time}", "Cabine", "Cabine $stamp", now.time)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+        immersive()
+        applyRotation()
+
+        val events = IntentFilter().apply {
+            addAction(ACTION_USB_PERMISSION)
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        registerReceiver(usbReceiver, events, Context.RECEIVER_NOT_EXPORTED)
+        Thread { license.sync() }.start()
+        if (!license.state().active) askForKey()
+        if (!handleUsbIntent(intent)) tryReconnect()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleUsbIntent(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(usbReceiver)
+        main.removeCallbacks(reconnect)
+        camera?.shutdown()
+        worker.shutdown()
+        exporter.shutdown()
+        super.onDestroy()
+    }
+
+    private fun immersive() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.apply {
+                hide(WindowInsets.Type.systemBars())
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        }
+    }
+
+    // ---- Tela ----
+
+    private fun dp(v: Int) = ui.dp(v)
+
+    private fun buildUi() {
+        photo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        flash = View(this).apply {
+            setBackgroundColor(Color.WHITE)
+            alpha = 0f
+        }
+        filterName = ui.text("", 54f, Color.WHITE, bold = true).apply {
+            setShadowLayer(18f, 0f, 2f, Color.BLACK)
+            letterSpacing = 0.12f
+            alpha = 0f
+        }
+        empty = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(FrameLayout(this@CabineActivity).apply {
+                background = ui.rounded(Palette.CARD, 48, Palette.STROKE)
+                addView(ui.icon(R.drawable.ic_camera, Palette.GOLD, 44), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(96), dp(96)))
+            addView(ui.text("Sorria! A foto aparece aqui", 26f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER }, ui.wrap(24))
+            addView(ui.text("e você escolhe o filtro na hora.", 18f, Palette.TEXT2).apply { gravity = Gravity.CENTER }, ui.wrap(8))
+            addView(ui.primary(R.drawable.ic_usb, "Conectar câmera") {
+                askedPermissionFor = null
+                connect()
+            }.apply { setPadding(dp(22), 0, dp(26), 0) }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)).apply { topMargin = dp(32) })
+        }
+
+        statusDot = ui.dot(Palette.TEXT3)
+        statusText = ui.text("Câmera desconectada", 13f, Palette.TEXT2)
+        counter = ui.text("", 13f, Palette.TEXT2)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(12), dp(10), dp(22))
+            background = ui.gradient(GradientDrawable.Orientation.TOP_BOTTOM, 0x99000000.toInt(), 0x00000000)
+            addView(statusDot)
+            addView(statusText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+            addView(counter)
+            addView(ImageView(this@CabineActivity).apply {
+                setImageResource(R.drawable.ic_settings)
+                imageTintList = ColorStateList.valueOf(0xB3FFFFFF.toInt())
+                contentDescription = "Ajustes"
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = ui.ripple(null, 20)
+                setOnClickListener { showSettings() }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(12) })
+        }
+
+        // Embaixo: a foto em cada filtro (toque para escolher) e as ações.
+        val filters = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16), 0, dp(8), 0)
+        }
+        for (f in CabineFilters.ALL) {
+            val image = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Palette.CARD)
+            }
+            val label = ui.text(f.name, 14f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, dp(6))
+                setBackgroundColor(0x99000000.toInt())
+            }
+            val card = FrameLayout(this).apply {
+                addView(image, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(label, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+                clipToOutline = true
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                background = ui.rounded(Palette.CARD, 14)
+                foreground = ui.rounded(Color.TRANSPARENT, 14, Color.TRANSPARENT, 4)
+                setOnClickListener { choose(f) }
+            }
+            cards += f to card
+            filters.addView(card, LinearLayout.LayoutParams(dp(150), dp(112)).apply { marginEnd = dp(12) })
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, dp(18), 0)
+            addView(ui.primary(null, "Salvar ✓") { saveCurrent(announce = true) }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)))
+            addView(LinearLayout(this@CabineActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(ui.row(R.drawable.ic_share, "Enviar", chevron = false) { shareCurrent() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(ui.row(R.drawable.ic_print, "", chevron = false) { printCurrent() }.apply {
+                    contentDescription = "Imprimir"
+                    setPadding(dp(14), 0, 0, 0)
+                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
+                addView(ui.row(R.drawable.ic_delete_outline, "", chevron = false) { confirmDelete() }.apply {
+                    contentDescription = "Apagar"
+                    setPadding(dp(14), 0, 0, 0)
+                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
+            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)).apply { topMargin = dp(10) })
+        }
+        bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(26), 0, dp(18))
+            background = ui.gradient(GradientDrawable.Orientation.BOTTOM_TOP, 0xF2000000.toInt(), 0x00000000)
+            addView(HorizontalScrollView(this@CabineActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(filters)
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(actions)
+            visibility = View.GONE
+        }
+
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(photo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(120) })
+            addView(empty, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(filterName, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+            addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            addView(flash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        })
+        updateCounter()
+    }
+
+    private fun setStatus(connected: Boolean, text: String) {
+        ui.setDotColor(statusDot, if (connected) Palette.GREEN else Palette.TEXT3)
+        statusText.text = text
+    }
+
+    private fun updateCounter() {
+        val saved = if (savedCount == 0) "" else "$savedCount ${if (savedCount == 1) "foto salva" else "fotos salvas"}"
+        val mode = when {
+            !allFilters -> ""
+            exporting > 0 -> "salvando os 5 filtros…"
+            else -> "5 filtros ✓"
+        }
+        counter.text = listOf(saved, mode).filter { it.isNotEmpty() }.joinToString("  ·  ")
+    }
+
+    private fun highlight() {
+        val chosen = current?.filter?.id
+        for ((f, card) in cards) {
+            val on = f.id == chosen
+            card.foreground = ui.rounded(Color.TRANSPARENT, 14, if (on) Palette.GOLD else Color.TRANSPARENT, 4)
+            card.animate().scaleX(if (on) 1.06f else 1f).scaleY(if (on) 1.06f else 1f).setDuration(150).start()
+        }
+    }
+
+    // ---- Fotos e filtros ----
+
+    /** Foto nova: a anterior é salva com o filtro escolhido, e a nova aparece com as miniaturas. */
+    private fun showShot(shot: Shot) {
+        // Com os 5 filtros ligados, a foto anterior já foi (ou está sendo) salva em todos.
+        current?.let { previous ->
+            if (!allFilters && (previous.saved == null || previous.savedFilter != previous.filter.id)) save(previous, announce = false)
+        }
+        if (allFilters) saveAllFilters(shot)
+        if (shot.number != deletedNumber) deletedNumber = -1
+        current = shot
+        empty.visibility = View.GONE
+        bottomBar.visibility = View.VISIBLE
+        flash.alpha = 0.85f
+        flash.animate().alpha(0f).setDuration(450).start()
+        highlight()
+        val ticket = renders.incrementAndGet()
+        worker.execute {
+            val preview = PhotoStore.decodePreview(shot.data, PREVIEW_PX) ?: return@execute
+            shot.preview = preview
+            shot.rendered[CabineFilters.ALL[0].id] = preview
+            main.post {
+                if (current === shot && ticket == renders.get()) {
+                    photo.setImageBitmap(preview)
+                    applyRotation()
+                }
+            }
+            val small = PhotoStore.scaled(preview, THUMB_PX)
+            for (f in CabineFilters.ALL) {
+                val thumb = CabineFilters.look(f)?.apply(PhotoStore.scaled(small, THUMB_PX)) ?: small
+                shot.thumbs[f.id] = thumb
+                main.post {
+                    if (current === shot) cards.firstOrNull { it.first.id == f.id }?.second?.let { (it.getChildAt(0) as ImageView).setImageBitmap(thumb) }
+                }
+            }
+        }
+    }
+
+    private fun choose(filter: CabineFilters.Filter) {
+        val shot = current ?: return
+        shot.filter = filter
+        highlight()
+        filterName.text = filter.name.uppercase(Locale("pt", "BR"))
+        filterName.animate().cancel()
+        filterName.alpha = 1f
+        filterName.animate().alpha(0f).setStartDelay(500).setDuration(600).start()
+        shot.rendered[filter.id]?.let {
+            photo.setImageBitmap(it)
+            return
+        }
+        val ticket = renders.incrementAndGet()
+        worker.execute {
+            val preview = shot.preview ?: PhotoStore.decodePreview(shot.data, PREVIEW_PX)?.also { shot.preview = it } ?: return@execute
+            val out = CabineFilters.look(filter)?.apply(PhotoStore.scaled(preview, PREVIEW_PX)) ?: preview
+            shot.rendered[filter.id] = out
+            main.post { if (current === shot && shot.filter === filter && ticket == renders.get()) photo.setImageBitmap(out) }
+        }
+    }
+
+    /** Salva em resolução cheia com o filtro escolhido (fora da thread da tela). */
+    private fun save(shot: Shot, announce: Boolean, then: ((Uri?) -> Unit)? = null) {
+        val filter = shot.filter
+        if (shot.saved != null && shot.savedFilter == filter.id) {
+            then?.invoke(shot.saved)
+            return
+        }
+        shot.allSaved[filter.id]?.let { uri ->
+            // Já salva no modo dos 5 filtros: usa esse arquivo.
+            shot.saved = uri
+            shot.savedFilter = filter.id
+            if (announce) Toast.makeText(this, "Salva com ${filter.name} ✓", Toast.LENGTH_SHORT).show()
+            then?.invoke(uri)
+            return
+        }
+        worker.execute {
+            val full = PhotoStore.decodePreview(shot.data, EXPORT_PX)
+            val out = full?.let { CabineFilters.look(filter)?.apply(it) ?: it }
+            val name = "${shot.name.substringBeforeLast('.')}_${filter.id}.jpg"
+            val uri = out?.let { PhotoStore.saveJpeg(this, session.folder, name, it) }
+            out?.recycle()
+            main.post {
+                if (shot.deleted) {
+                    uri?.let { discard(listOf(it)) }
+                    return@post
+                }
+                if (uri != null) {
+                    if (shot.saved == null) savedCount++
+                    shot.saved = uri
+                    shot.savedFilter = filter.id
+                    updateCounter()
+                    if (announce) Toast.makeText(this, "Salva com ${filter.name} ✓", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Não consegui salvar a foto.", Toast.LENGTH_LONG).show()
+                }
+                then?.invoke(uri)
+            }
+        }
+    }
+
+    /**
+     * Salva a foto em resolução cheia em cada filtro (menos o Original, que já está em
+     * Originais), numa pasta por filtro: "Cabine …/Filtros/Sepia/Cabine_007.jpg".
+     */
+    private fun saveAllFilters(shot: Shot) {
+        exporting++
+        updateCounter()
+        exporter.execute {
+            var done = 0
+            try {
+                val full = PhotoStore.decodePreview(shot.data, EXPORT_PX) ?: return@execute
+                for (f in CabineFilters.ALL) {
+                    if (shot.deleted) break
+                    val look = CabineFilters.look(f) ?: continue
+                    val out = look.apply(full.copy(Bitmap.Config.ARGB_8888, true))
+                    val uri = PhotoStore.saveJpeg(this, "${session.folder}/Filtros/${folderName(f)}", "${shot.name.substringBeforeLast('.')}.jpg", out)
+                    out.recycle()
+                    if (uri != null) {
+                        done++
+                        main.post { if (shot.deleted) discard(listOf(uri)) else shot.allSaved[f.id] = uri }
+                    }
+                }
+                full.recycle()
+            } catch (e: Throwable) {
+                DiagLog.add("cabine: 5 filtros de ${shot.name} falharam (${e.javaClass.simpleName}: ${e.message})")
+            } finally {
+                main.post {
+                    exporting--
+                    if (shot.deleted) {
+                        updateCounter()
+                        return@post
+                    }
+                    if (done > 0 && shot.saved == null) {
+                        savedCount++
+                        shot.saved = shot.allSaved[shot.filter.id]
+                        shot.savedFilter = shot.saved?.let { shot.filter.id }
+                    }
+                    if (done == 0) Toast.makeText(this, "Não consegui salvar os filtros de ${shot.name}.", Toast.LENGTH_LONG).show()
+                    updateCounter()
+                }
+            }
+        }
+    }
+
+    /** Nome de pasta sem acento nem símbolo: "P&B" → "PB", "Sépia" → "Sepia". */
+    private fun folderName(f: CabineFilters.Filter) = SessionNames.prefix(f.name).replace("_", "")
+
+    private fun saveCurrent(announce: Boolean) {
+        current?.let { save(it, announce) }
+    }
+
+    private fun shareCurrent() {
+        val shot = current ?: return
+        save(shot, announce = false) { uri ->
+            uri ?: return@save
+            val intent = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uri).setType("image/jpeg")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.clipData = ClipData.newUri(contentResolver, "Foto", uri)
+            runCatching { startActivity(Intent.createChooser(intent, "Enviar a foto")) }
+        }
+    }
+
+    /** Monta na moldura (papel 10×15 da Selphy) e abre a impressão do Android. */
+    private fun printCurrent() {
+        val shot = current ?: return
+        val frame = printFrame.snapshot("Revela", "")
+        save(shot, announce = false) { uri ->
+            uri ?: return@save
+            worker.execute {
+                val data = PhotoStore.readBytes(this, uri) ?: return@execute
+                val bitmap = PhotoStore.decodePreview(data, 2400) ?: return@execute
+                val composed = PrintLayout.compose(bitmap, frame)
+                val page = PhotoStore.saveJpeg(this, "${session.folder}/Impressas", "${shot.name.substringBeforeLast('.')}_impressao.jpg", composed)
+                main.post {
+                    if (page != null && shot.deleted) {
+                        discard(listOf(page))
+                        return@post
+                    }
+                    page?.let { shot.extras += it }
+                    page?.let { runCatching { PhotoPrinting.print(this, "Revela Cabine", listOf(it)) } }
+                        ?: Toast.makeText(this, "Não consegui montar a impressão.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** Pergunta antes: a cabine fica com o convidado, e apagar não tem volta. */
+    private fun confirmDelete() {
+        val shot = current ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Apagar esta foto?")
+            .setMessage("Some da tela e do tablet: o original e as versões com filtro. A cópia no cartão da câmera continua lá.")
+            .setPositiveButton("Apagar") { _, _ -> delete(shot) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun delete(shot: Shot) {
+        shot.deleted = true
+        deletedNumber = shot.number
+        if (shot.saved != null) savedCount = maxOf(0, savedCount - 1)
+        val files = (listOfNotNull(shot.original, shot.saved) + shot.allSaved.values + shot.extras).distinct()
+        if (current === shot) {
+            current = null
+            renders.incrementAndGet()
+            photo.setImageDrawable(null)
+            for ((_, card) in cards) (card.getChildAt(0) as ImageView).setImageDrawable(null)
+            bottomBar.visibility = View.GONE
+            empty.visibility = View.VISIBLE
+            highlight()
+        }
+        updateCounter()
+        // Na fila de quem salva: o que já estava sendo gravado termina antes (e se apaga sozinho, pelo "deleted").
+        worker.execute {
+            val failed = files.count { !PhotoStore.delete(this, it) }
+            main.post {
+                Toast.makeText(
+                    this,
+                    if (failed == 0) "Foto apagada." else "Foto apagada da tela, mas $failed arquivo(s) não saíram. Apague pela Galeria.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    /** Apaga arquivos que terminaram de salvar depois que a foto já tinha sido apagada. */
+    private fun discard(files: List<Uri>) {
+        worker.execute { files.forEach { PhotoStore.delete(this, it) } }
+    }
+
+    // ---- Ajustes ----
+
+    private fun showSettings() {
+        lateinit var dialog: AlertDialog
+        fun close(action: () -> Unit) = { dialog.dismiss(); action() }
+        val title = EditText(this).apply {
+            hint = "Nome do evento (sai na impressão)"
+            setText(printFrame.title)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSingleLine()
+        }
+        val arts = listOfNotNull(if (printFrame.hasPortraitArt) "em pé" else null, if (printFrame.hasLandscapeArt) "deitada" else null)
+        val state = license.state()
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(ui.row(R.drawable.ic_usb, "Conectar câmera", onClick = close {
+                askedPermissionFor = null
+                connect()
+            }), ui.matchWidth(48))
+            addView(ui.text("As fotos ficam em Imagens › Revela › ${session.folder}", 12f, Palette.TEXT3), ui.wrap(8))
+            addView(android.widget.Switch(this@CabineActivity).apply {
+                text = "Girar a tela conforme a foto (vertical em pé, horizontal deitada)"
+                isChecked = autoRotate
+                setTextColor(Palette.TEXT)
+                setPadding(0, dp(14), 0, dp(4))
+                setOnCheckedChangeListener { _, on -> autoRotate = on }
+            })
+            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Filtros").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(android.widget.Switch(this@CabineActivity).apply {
+                text = "Salvar cada foto nos 5 filtros automaticamente"
+                isChecked = allFilters
+                setTextColor(Palette.TEXT)
+                setOnCheckedChangeListener { _, on ->
+                    allFilters = on
+                    updateCounter()
+                    // Liga no meio do evento: a foto da tela também entra.
+                    if (on) current?.takeIf { it.allSaved.isEmpty() }?.let { saveAllFilters(it) }
+                }
+            })
+            addView(ui.text("P&B, Sépia, Luz, Filme e Vibrante, cada um numa pasta (Filtros › Sepia…). O convidado continua escolhendo o filtro da tela, para enviar ou imprimir.", 12f, Palette.TEXT3), ui.wrap(6))
+            addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(title)
+            addView(ui.row(R.drawable.ic_crop, if (arts.isEmpty()) "Usar a arte do evento (PNG)…" else "Arte: ${arts.joinToString(" e ")} · trocar…", onClick = close {
+                printFrame.title = title.text.toString()
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQUEST_ART)
+            }), ui.matchWidth(48, 8))
+            if (arts.isNotEmpty()) addView(ui.row(R.drawable.ic_delete_outline, "Voltar para a moldura padrão", chevron = false, onClick = close {
+                printFrame.clearArt()
+            }), ui.matchWidth(48, 8))
+            addView(ui.cardTitle(R.drawable.ic_workspace_premium, "Assinatura").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(ui.text(
+                when (state) {
+                    is LicenseManager.State.Licensed -> "Ativa até ${LicenseManager.format(state.license.until)}"
+                    is LicenseManager.State.Trial -> "Teste grátis: ${state.daysLeft + 1} dia(s)"
+                    else -> "Inativa: insira uma chave"
+                },
+                13f, Palette.TEXT2,
+            ))
+            addView(ui.row(R.drawable.ic_key, "Inserir chave de ativação", onClick = close { askForKey() }), ui.matchWidth(48, 8))
+            addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 16))
+            addView(ui.text("Revela Cabine ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(12))
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Ajustes")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton("Fechar") { _, _ -> printFrame.title = title.text.toString() }
+            .show()
+    }
+
+    @Deprecated("Activity sem AndroidX: o retorno do seletor de arquivos ainda chega por aqui.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_ART || resultCode != RESULT_OK) return
+        val saved = data?.data?.let { PhotoStore.readBytes(this, it) }?.let { printFrame.setArt(it) }
+        Toast.makeText(this, saved?.let { "Arte $it salva." } ?: "Não consegui abrir essa imagem.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun askForKey() {
+        val field = EditText(this).apply {
+            hint = "REVELA-…"
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Chave de ativação")
+            .setMessage("Cole a sua chave do Revela. Código deste tablet: ${license.deviceCode}")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(20), 0, dp(20), 0)
+                addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            })
+            .setPositiveButton("Ativar") { _, _ ->
+                val text = field.text.toString()
+                Thread {
+                    val error = license.activate(text)
+                    main.post {
+                        Toast.makeText(this, error ?: "Revela Cabine ativada.", Toast.LENGTH_LONG).show()
+                        if (error == null) tryReconnect()
+                    }
+                }.start()
+            }
+            .setNegativeButton("Agora não", null)
+            .show()
+    }
+
+    private fun showDiagnostics() {
+        val text = DiagLog.text()
+        AlertDialog.Builder(this)
+            .setTitle("Diagnóstico")
+            .setView(ScrollView(this).apply {
+                addView(ui.text(text.ifBlank { "(vazio)" }, 11f, Palette.TEXT2).apply {
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(dp(20), dp(8), dp(20), dp(8))
+                })
+            })
+            .setPositiveButton("Fechar", null)
+            .setNeutralButton("Copiar") { _, _ ->
+                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(ClipData.newPlainText("Diagnóstico", text))
+            }
+            .show()
+    }
+
+    // ---- Câmera no USB (como no Revela) ----
+
+    private fun handleUsbIntent(intent: Intent?): Boolean {
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return false
+        val device = intent.usbDevice() ?: return false
+        if (usb.hasPermission(device)) open(device) else requestPermission(device)
+        return true
+    }
+
+    private fun connect() {
+        val device = findCamera()
+        if (device == null) {
+            setStatus(false, "Nenhuma câmera no cabo (Sony: Conexão USB em PC Remoto)")
+            return
+        }
+        if (usb.hasPermission(device)) open(device) else requestPermission(device)
+    }
+
+    private fun requestPermission(device: UsbDevice) {
+        askedPermissionFor = device.deviceName
+        val intent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
+        usb.requestPermission(device, PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+    }
+
+    private fun scheduleReconnect(delayMs: Long) {
+        main.removeCallbacks(reconnect)
+        main.postDelayed(reconnect, delayMs)
+    }
+
+    private fun tryReconnect() {
+        if (camera != null) return
+        val device = findCamera()
+        when {
+            device == null -> scheduleReconnect(RETRY_MS)
+            usb.hasPermission(device) -> open(device)
+            askedPermissionFor != device.deviceName -> {
+                requestPermission(device)
+                scheduleReconnect(RETRY_MS)
+            }
+            else -> scheduleReconnect(RETRY_MS)
+        }
+    }
+
+    private fun open(device: UsbDevice) {
+        if (camera != null) return
+        main.removeCallbacks(reconnect)
+        if (!license.state().active) {
+            setStatus(false, "Assinatura inativa: toque na engrenagem e insira a chave")
+            return
+        }
+        val iface = ptpInterface(device)
+        val connection = iface?.let { usb.openDevice(device) }
+        if (iface == null || connection == null) {
+            setStatus(false, if (device.vendorId == Cameras.VENDOR_SONY) "Mude a Conexão USB da Sony para PC Remoto" else "A câmera não abriu no USB")
+            scheduleReconnect(RETRY_MS)
+            return
+        }
+        setStatus(false, "Conectando a ${device.productName ?: "câmera"}…")
+        camera = CameraSession(applicationContext, device, connection, iface, this) { session.target(it) }.also { it.start() }
+    }
+
+    private fun findCamera(): UsbDevice? =
+        usb.deviceList.values.firstOrNull { it.vendorId in Cameras.VENDORS && ptpInterface(it) != null }
+            ?: usb.deviceList.values.firstOrNull { it.vendorId in Cameras.VENDORS }
+
+    private fun ptpInterface(device: UsbDevice): UsbInterface? {
+        val interfaces = (0 until device.interfaceCount).map { device.getInterface(it) }
+        return interfaces.firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE }
+            ?: interfaces.firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC && it.endpointCount >= 3 }
+    }
+
+    override fun onStatus(text: String) {
+        if (camera != null) statusText.text = text
+    }
+
+    override fun onConnected(model: String) = setStatus(true, "$model conectada")
+
+    override fun onShot(target: ShotTarget, data: ByteArray, original: Uri?) {
+        // RAW sozinho não serve para a cabine (a prévia é pequena); RAW+JPEG usa o JPEG.
+        // O par (RAW ou JPEG) de uma foto que acabou de ser apagada também vai embora.
+        if (target.number == deletedNumber) {
+            original?.let { discard(listOf(it)) }
+            return
+        }
+        if (PhotoStore.isRaw(target.name) && current?.number == target.number) {
+            current?.let { shot -> original?.let { if (shot.deleted) discard(listOf(it)) else shot.extras += it } }
+            return
+        }
+        if (current?.number == target.number && !PhotoStore.isRaw(target.name)) {
+            current = null
+        }
+        showShot(Shot(target.number, target.name, original, data))
+    }
+
+    override fun onDisconnected(session: CameraSession, reason: String?) {
+        if (session !== camera) return
+        camera = null
+        setStatus(false, if (reason != null) "Câmera desconectada: tentando de novo…" else "Câmera desconectada")
+        scheduleReconnect(RETRY_MS)
+    }
+
+    private fun Intent.usbDevice(): UsbDevice? =
+        if (Build.VERSION.SDK_INT >= 33) getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        else @Suppress("DEPRECATION") getParcelableExtra(UsbManager.EXTRA_DEVICE)
+
+    private companion object {
+        const val ACTION_USB_PERMISSION = "com.phill.sonytether.cabine.USB_PERMISSION"
+        const val REQUEST_ART = 7
+        const val RETRY_MS = 2500L
+        const val PREVIEW_PX = 1600
+        const val THUMB_PX = 320
+        const val EXPORT_PX = 4096
+        const val ACTIONS_DP = 230
+    }
+}
