@@ -4,6 +4,10 @@ const crypto = require("crypto");
 const net = require("net");
 const tls = require("tls");
 const push = require("./_push.js");
+const LEGAL = require("../legal.js");
+if (process.env.VERCEL_ENV === "production" && !LEGAL.completo) {
+  console.warn(JSON.stringify({ level: "warn", event: "legal_incompleto", faltando: LEGAL.faltando, onde: "nos-dois/site/legal.js" }));
+}
 
 const COLS = new Set(["meta","tasks","lists","items","dates","wishes","answers","kids","journal","names","logs","bills","fixed","about","polls","notes","plans","capsules","vault","cards","challenges","recipes","meals","contacts","feed"]);
 const ID_RE = /^[a-f0-9]{8,32}$/;
@@ -98,9 +102,18 @@ function sameHash(a, b) {
   const x = Buffer.from(String(a || "")), y = Buffer.from(String(b || ""));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
+const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+// Remove chaves que mexeriam no protótipo e recusa objetos fundos demais (dados vindos do cliente).
+function cleanData(v, depth = 0) {
+  if (depth > 12) throw Object.assign(new Error("fundo demais"), { status: 400 });
+  if (Array.isArray(v)) return v.map((x) => cleanData(x, depth + 1));
+  if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) if (!BAD_KEYS.has(k)) o[k] = cleanData(v[k], depth + 1); return o; }
+  return v;
+}
 function deepMerge(a, b) {
   const o = Array.isArray(a) ? [...a] : { ...a };
   for (const k in b) {
+    if (BAD_KEYS.has(k)) continue;
     const v = b[k];
     o[k] = v && typeof v === "object" && !Array.isArray(v) && a && typeof a[k] === "object" && a[k] && !Array.isArray(a[k]) ? deepMerge(a[k], v) : v;
   }
@@ -126,10 +139,12 @@ function adminOk(given) {
   const want = process.env.NOS_DOIS_ADMIN_KEY || "";
   return want.length >= 10 && sameHash(sha(String(given || "")), sha(want));
 }
-const clientIp = (req) => String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "anon";
+const clientIp = (req) => String(req.headers["x-real-ip"] || req.headers["x-vercel-forwarded-for"] || req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "anon";
 // Limites por IP. Falhas (código errado, senha errada) bloqueiam por 1 hora; criar espaço também tem teto.
 // O volume geral (todo pedido, inclusive a sincronização a cada 4 s) tem uma janela de 10 minutos.
-const LIMITS = { join: [30, 3600], admin: [10, 3600], redeem: [20, 3600], create: [20, 3600] };
+const LIMITS = { join: [30, 3600], admin: [10, 3600], redeem: [20, 3600], create: [20, 3600], recover: [10, 3600], mail: [5, 3600] };
+// Teto global de códigos errados por hora (todas as origens somadas): segura ataques distribuídos.
+const GLOBAL_FAIL_MAX = 3000;
 const RATE_MAX = 1500, RATE_WINDOW = 600;
 const limitKey = (kind, ip) => `nd:lim:${kind}:${ip}`;
 async function overLimit(st, kind, ip) { const [n] = await redis(st, ["GET", limitKey(kind, ip)]); return Number(n || 0) >= LIMITS[kind][0]; }
@@ -151,13 +166,87 @@ async function vapidKey(st) {
   return vapidCache;
 }
 
+// ----- Segredos guardados com hash e cifra (primitivas padrão do Node: scrypt, SHA-256, AES-256-GCM) -----
+const scryptAsync = (pw, salt) => new Promise((ok, no) => crypto.scrypt(pw, salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => (e ? no(e) : ok(k))));
+// Índice do código de entrada: scrypt, para que uma cópia vazada do banco não revele os códigos por força bruta.
+const codeIndex = async (code) => (await scryptAsync(code, "nos-dois:codigo:v2")).toString("hex");
+const kdf = (label, secret) => crypto.createHash("sha256").update(label + ":" + secret).digest();
+function seal(text, keyBuf) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv("aes-256-gcm", keyBuf, iv);
+  const ct = Buffer.concat([c.update(String(text), "utf8"), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
+}
+function unseal(b64, keyBuf) {
+  try {
+    const b = Buffer.from(String(b64 || ""), "base64"); if (b.length < 29) return null;
+    const d = crypto.createDecipheriv("aes-256-gcm", keyBuf, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28));
+    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8");
+  } catch { return null; }
+}
+const REC_ALPHA = CODE_ALPHA;
+const newRecovery = () => [...crypto.randomBytes(20)].map((x) => REC_ALPHA[x % 32]).join(""); // 100 bits
+const fmtRecovery = (c) => c.match(/.{1,5}/g).join("-");
+const cleanCode = (c) => String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const DEV_RE = /^[a-z0-9]{8,40}$/;
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,24}$/i;
+const mailOn = () => !!(process.env.RESEND_API_KEY && process.env.NOS_DOIS_EMAIL_FROM && String(process.env.NOS_DOIS_SECRET || "").length >= 32);
+const mailIdx = (email) => sha("nos-dois:email:" + String(email).trim().toLowerCase());
+const serverKey = () => kdf("nos-dois:servidor", process.env.NOS_DOIS_SECRET || "");
+async function sendMail(to, subject, html, text) {
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "content-type": "application/json" },
+    body: JSON.stringify({ from: process.env.NOS_DOIS_EMAIL_FROM, to: [to], subject, html, text }),
+  });
+  if (!r.ok) throw new Error("envio de e-mail " + r.status);
+}
+const log = (level, event, extra) => console[level === "error" ? "error" : "warn"](JSON.stringify({ level, event, ...(extra || {}) }));
+
+// Código de entrada de cada pessoa: índice com scrypt -> {id, slot, chave cifrada com o próprio código}.
+// O espaço guarda o código cifrado com a chave do espaço, para mostrar em Ajustes.
+async function storeCode(st, id, key, slot, code) {
+  const idx = await codeIndex(code);
+  const [ok] = await redis(st, ["SET", `nd:ch:${idx}`, JSON.stringify({ id, slot, k: seal(key, kdf("nos-dois:codigo", code)) }), "NX"]);
+  if (ok !== "OK") return false;
+  await redis(st, ["SET", `nd:${id}:cp:${slot}`, JSON.stringify({ i: idx, c: seal(code, kdf("nos-dois:ponteiro", key)) })]);
+  return true;
+}
+async function readCodePtr(st, id, key, slot) {
+  const [raw] = await redis(st, ["GET", `nd:${id}:cp:${slot}`]);
+  let o = null; try { o = raw ? JSON.parse(raw) : null; } catch {}
+  if (!o) return null;
+  const code = unseal(o.c, kdf("nos-dois:ponteiro", key));
+  return code ? { idx: o.i, code } : { idx: o.i, code: null };
+}
+// Converte um código do formato antigo (texto puro no banco) para o novo, sem mudar o código.
+async function migrateLegacyCode(st, id, key, slot) {
+  const [legacy] = await redis(st, ["GET", `nd:${id}:code:${slot}`]);
+  if (!legacy) return null;
+  await storeCode(st, id, key, slot, legacy);
+  await redis(st, ["DEL", `nd:code:${legacy}`, `nd:${id}:code:${slot}`]);
+  return legacy;
+}
+async function failHit(st, kind, ip) {
+  const g = `nd:lim:fail:${Math.floor(Date.now() / 3600000)}`;
+  await redis(st, ["INCR", limitKey(kind, ip)], ["EXPIRE", limitKey(kind, ip), String(LIMITS[kind][1])], ["INCR", g], ["EXPIRE", g, "3700"]);
+}
+async function globalOver(st) { const [n] = await redis(st, ["GET", `nd:lim:fail:${Math.floor(Date.now() / 3600000)}`]); return Number(n || 0) >= GLOBAL_FAIL_MAX; }
+async function checkKey(st, id, key) { const [auth] = await redis(st, ["GET", `nd:${id}:auth`]); return !!auth && sameHash(auth, sha(key)); }
+// Tudo o que pertence a um espaço fora do hash de dados (para apagar e para trocar a chave).
+async function spaceExtras(st, id) {
+  const [cpa, cpb, rca, rcb, mla, mlb, la, lb] = await redis(st, ["GET", `nd:${id}:cp:a`], ["GET", `nd:${id}:cp:b`], ["GET", `nd:${id}:rc:a`], ["GET", `nd:${id}:rc:b`], ["GET", `nd:${id}:ml:a`], ["GET", `nd:${id}:ml:b`], ["GET", `nd:${id}:code:a`], ["GET", `nd:${id}:code:b`]);
+  const idx = (raw) => { try { return JSON.parse(raw).i; } catch { return null; } };
+  return { cp: [cpa, cpb].map(idx).filter(Boolean), rc: [rca, rcb].filter(Boolean), ml: [mla, mlb].filter(Boolean), legacy: [la, lb].filter(Boolean) };
+}
+function deviceLabel(s) { return String(s || "").replace(/[^\p{L}\p{N} ·.\-()]/gu, "").slice(0, 40) || "Aparelho"; }
+
 module.exports = async (req, res) => {
   res.setHeader("cache-control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
   let body = req.body || {};
   if (typeof body === "string") { try { body = JSON.parse(body || "{}"); } catch { return res.status(400).json({ error: "JSON inválido." }); } }
   const st = storage();
-  if (body.op === "ping") return res.status(200).json({ ok: true, storage: !!st, contact: contactInfo() });
+  if (body.op === "ping") return res.status(200).json({ ok: true, storage: !!st, contact: contactInfo(), features: { email: mailOn() }, legal: { completo: LEGAL.completo } });
   if (!st) return res.status(503).json({ error: "Armazenamento não configurado." });
 
   try {
@@ -181,14 +270,20 @@ module.exports = async (req, res) => {
     if (body.op === "join") {
       const code = String(body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
       if (code.length !== 8) return res.status(400).json({ error: "O código tem 8 letras e números." });
-      if (await overLimit(st, "join", ip)) return res.status(429).json(TOO_MANY);
-      const [v] = await redis(st, ["GET", `nd:code:${code}`]);
-      if (!v) {
-        await countHit(st, "join", ip);
+      if (await overLimit(st, "join", ip) || await globalOver(st)) return res.status(429).json(TOO_MANY);
+      const idx = await codeIndex(code);
+      const [hv, legacy] = await redis(st, ["GET", `nd:ch:${idx}`], ["GET", `nd:code:${code}`]);
+      let found = null;
+      if (hv) { try { const o = JSON.parse(hv); const key = unseal(o.k, kdf("nos-dois:codigo", code)); if (key) found = { id: o.id, key, slot: o.slot }; } catch {} }
+      else if (legacy) {
+        try { const o = JSON.parse(legacy); found = { id: o.id, key: o.key, slot: o.slot }; await migrateLegacyCode(st, o.id, o.key, o.slot); } catch {}
+      }
+      if (found && !(await checkKey(st, found.id, found.key))) found = null; // espaço apagado ou chave trocada
+      if (!found) {
+        await failHit(st, "join", ip);
         return res.status(404).json({ error: "Código não encontrado. Confira as letras e números." });
       }
-      const o = JSON.parse(v);
-      return res.status(200).json({ id: o.id, key: o.key, slot: o.slot });
+      return res.status(200).json(found);
     }
 
     if (body.op === "admin") {
@@ -217,10 +312,66 @@ module.exports = async (req, res) => {
         let o = {}; try { o = JSON.parse((vals || [])[i] || "{}"); } catch {}
         return { code: c, months: o.months || 1, note: o.note || "", createdAt: o.createdAt || null, usedAt: o.usedAt || null };
       });
-      return res.status(200).json({ codes, created: Number(created || 0) });
+      return res.status(200).json({ codes, created: Number(created || 0), legal: { completo: LEGAL.completo, faltando: LEGAL.faltando } });
     }
 
     if (body.op === "vapid") return res.status(200).json({ key: push.vapidPublic(await vapidKey(st)) });
+
+    // Folha de recuperação: código de uso único (100 bits). Depois de usado, some; o app pede para criar outro.
+    if (body.op === "recover") {
+      const code = cleanCode(body.code);
+      if (code.length !== 20) return res.status(400).json({ error: "O código de recuperação tem 20 letras e números." });
+      if (await overLimit(st, "recover", ip) || await globalOver(st)) return res.status(429).json(TOO_MANY);
+      const h = sha("nos-dois:rec:" + code);
+      const [raw] = await redis(st, ["GET", `nd:rc:${h}`]);
+      let o = null; try { o = raw ? JSON.parse(raw) : null; } catch {}
+      const key = o && unseal(o.k, kdf("nos-dois:recuperacao", code));
+      if (o) await redis(st, ["DEL", `nd:rc:${h}`, `nd:${o.id}:rc:${o.slot}`]);
+      if (!o || !key || !(await checkKey(st, o.id, key))) {
+        await failHit(st, "recover", ip);
+        return res.status(404).json({ error: "Código de recuperação não encontrado, já usado ou de um espaço que não existe mais." });
+      }
+      return res.status(200).json({ id: o.id, key, slot: o.slot, used: true });
+    }
+
+    // E-mail de recuperação (só quando configurado no Vercel). A resposta é sempre a mesma, exista ou não o e-mail.
+    if (body.op === "emailLink") {
+      if (!mailOn()) return res.status(503).json({ error: "A recuperação por e-mail ainda não está disponível." });
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Confira o e-mail." });
+      if (await overLimit(st, "mail", ip)) return res.status(429).json(TOO_MANY);
+      await countHit(st, "mail", ip);
+      const idx = mailIdx(email);
+      const per = `nd:lim:mailto:${idx}`;
+      const [n] = await redis(st, ["INCR", per], ["EXPIRE", per, "3600"]);
+      const [raw] = n <= 3 ? await redis(st, ["GET", `nd:ml:${idx}`]) : [null];
+      if (raw) {
+        const token = crypto.randomBytes(32).toString("base64url");
+        await redis(st, ["SET", `nd:tk:${sha(token)}`, JSON.stringify({ idx }), "EX", "900"]);
+        const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+        const link = `https://${host}/#recuperar=${token}`;
+        try {
+          await sendMail(email, "Seu link para voltar ao Nós Dois",
+            `<p>Oi! Alguém pediu para entrar no espaço de vocês no Nós Dois com este e-mail.</p><p><a href="${link}">Toque aqui para entrar</a>. O link vale uma vez, por 15 minutos.</p><p>Se não foi você, ignore este e-mail.</p>`,
+            `Oi! Para entrar no espaço de vocês no Nós Dois, abra: ${link}\nO link vale uma vez, por 15 minutos. Se não foi você, ignore este e-mail.`);
+        } catch (e) { log("error", "email_falhou", { msg: String(e.message).slice(0, 80) }); }
+      }
+      return res.status(200).json({ ok: true });
+    }
+    if (body.op === "emailRedeem") {
+      const token = String(body.token || "");
+      if (!/^[A-Za-z0-9_-]{30,60}$/.test(token)) return res.status(400).json({ error: "Link inválido." });
+      if (await overLimit(st, "recover", ip)) return res.status(429).json(TOO_MANY);
+      const tk = `nd:tk:${sha(token)}`;
+      const [raw] = await redis(st, ["GET", tk]);
+      if (raw) await redis(st, ["DEL", tk]); // uso único
+      let t = null; try { t = raw ? JSON.parse(raw) : null; } catch {}
+      const [mraw] = t ? await redis(st, ["GET", `nd:ml:${t.idx}`]) : [null];
+      let m = null; try { m = mraw ? JSON.parse(mraw) : null; } catch {}
+      const key = m && unseal(m.k, serverKey());
+      if (!m || !key || !(await checkKey(st, m.id, key))) { await failHit(st, "recover", ip); return res.status(404).json({ error: "Este link já foi usado ou venceu. Peça outro." }); }
+      return res.status(200).json({ id: m.id, key, slot: m.slot });
+    }
 
     const { id, key } = body;
     if (!ID_RE.test(String(id || "")) || !KEY_RE.test(String(key || ""))) return res.status(401).json({ error: "Link inválido." });
@@ -282,20 +433,85 @@ module.exports = async (req, res) => {
     if (body.op === "codes") {
       const out = {};
       for (const slot of ["a", "b"]) {
-        let [c] = await redis(st, ["GET", `nd:${id}:code:${slot}`]);
+        let c = await migrateLegacyCode(st, id, key, slot);
+        let ptr = await readCodePtr(st, id, key, slot);
+        if (ptr && ptr.code) c = ptr.code;
         if (!c || body.regen === slot) {
-          if (c) await redis(st, ["DEL", `nd:code:${c}`]);
-          for (let tries = 0; tries < 5; tries++) {
-            const nc = newCode();
-            const [ok] = await redis(st, ["SET", `nd:code:${nc}`, JSON.stringify({ id, key, slot }), "NX"]);
-            if (ok === "OK") { c = nc; break; }
-          }
+          if (ptr && ptr.idx) await redis(st, ["DEL", `nd:ch:${ptr.idx}`]);
+          c = null;
+          for (let tries = 0; tries < 5 && !c; tries++) { const nc = newCode(); if (await storeCode(st, id, key, slot, nc)) c = nc; }
           if (!c) return res.status(500).json({ error: "Tente de novo." });
-          await redis(st, ["SET", `nd:${id}:code:${slot}`, c]);
         }
         out[slot] = c;
       }
       return res.status(200).json({ codes: out });
+    }
+
+    const DV = `nd:${id}:dev`;
+    const devList = async () => {
+      const [flat] = await redis(st, ["HGETALL", DV]);
+      const pairs = Array.isArray(flat) ? flat : Object.entries(flat || {}).flat();
+      const out = [];
+      for (let i = 0; i + 1 < pairs.length; i += 2) { try { out.push({ dev: String(pairs[i]), ...JSON.parse(pairs[i + 1]) }); } catch {} }
+      return out.sort((x, y) => (y.seen || 0) - (x.seen || 0));
+    };
+    // Registro de aparelhos: um identificador aleatório por aparelho, o tipo e o último acesso.
+    if (body.op === "hello") {
+      const dev = String(body.dev || ""), slot = body.slot === "a" || body.slot === "b" ? body.slot : null;
+      if (!DEV_RE.test(dev) || !slot) return res.status(400).json({ error: "Aparelho inválido." });
+      const list = await devList(); const cur = list.find((d) => d.dev === dev); const now = Date.now();
+      await redis(st, ["HSET", DV, dev, JSON.stringify({ slot, label: deviceLabel(body.label), first: (cur && cur.first) || now, seen: now })]);
+      const extra = list.filter((d) => d.dev !== dev).slice(19).map((d) => d.dev);
+      if (extra.length) await redis(st, ["HDEL", DV, ...extra]);
+      return res.status(200).json({ ok: true });
+    }
+    if (body.op === "devices" || body.op === "export") {
+      const [rca, rcb, mla, mlb, planRaw] = await redis(st, ["GET", `nd:${id}:rc:a`], ["GET", `nd:${id}:rc:b`], ["GET", `nd:${id}:ml:a`], ["GET", `nd:${id}:ml:b`], ["GET", PL]);
+      const devices = (await devList()).map((d) => ({ dev: d.dev, slot: d.slot, label: d.label, first: d.first, seen: d.seen }));
+      return res.status(200).json({ devices, recovery: { a: !!rca, b: !!rcb }, email: { a: !!mla, b: !!mlb }, emailAvailable: mailOn(), plan: planStatus(planRaw) });
+    }
+    if (body.op === "forgetDevice") { await redis(st, ["HDEL", DV, String(body.dev || "")]); return res.status(200).json({ ok: true }); }
+    if (body.op === "recoveryCreate") {
+      const slot = body.slot === "a" || body.slot === "b" ? body.slot : null;
+      if (!slot) return res.status(400).json({ error: "Pessoa inválida." });
+      const [old] = await redis(st, ["GET", `nd:${id}:rc:${slot}`]);
+      if (old) await redis(st, ["DEL", `nd:rc:${old}`]);
+      const code = newRecovery(), h = sha("nos-dois:rec:" + code);
+      await redis(st, ["SET", `nd:rc:${h}`, JSON.stringify({ id, slot, k: seal(key, kdf("nos-dois:recuperacao", code)), at: Date.now() })], ["SET", `nd:${id}:rc:${slot}`, h]);
+      return res.status(200).json({ code: fmtRecovery(code) }); // mostrado uma única vez; o servidor só guarda o hash
+    }
+    if (body.op === "emailSet" || body.op === "emailRemove") {
+      const slot = body.slot === "a" || body.slot === "b" ? body.slot : null;
+      if (!slot) return res.status(400).json({ error: "Pessoa inválida." });
+      const [old] = await redis(st, ["GET", `nd:${id}:ml:${slot}`]);
+      if (body.op === "emailRemove") { if (old) await redis(st, ["DEL", `nd:ml:${old}`, `nd:${id}:ml:${slot}`]); return res.status(200).json({ ok: true }); }
+      if (!mailOn()) return res.status(503).json({ error: "A recuperação por e-mail ainda não está disponível." });
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Confira o e-mail." });
+      const idx = mailIdx(email);
+      const [taken] = await redis(st, ["GET", `nd:ml:${idx}`]);
+      if (taken) { let t = {}; try { t = JSON.parse(taken); } catch {} if (t.id !== id || t.slot !== slot) return res.status(409).json({ error: "Este e-mail já está ligado a outro espaço ou à outra pessoa." }); }
+      if (old && old !== idx) await redis(st, ["DEL", `nd:ml:${old}`]);
+      await redis(st, ["SET", `nd:ml:${idx}`, JSON.stringify({ id, slot, k: seal(key, serverKey()) })], ["SET", `nd:${id}:ml:${slot}`, idx]);
+      return res.status(200).json({ ok: true });
+    }
+    // Desconectar todos os outros aparelhos: troca a chave do espaço e os dois códigos de entrada.
+    if (body.op === "rotate") {
+      const slot = body.slot === "a" || body.slot === "b" ? body.slot : null;
+      if (!slot || !DEV_RE.test(String(body.dev || ""))) return res.status(400).json({ error: "Pedido inválido." });
+      const ex = await spaceExtras(st, id);
+      const newKey = crypto.randomBytes(20).toString("hex");
+      const mails = [];
+      for (const idx of ex.ml) { const [m] = await redis(st, ["GET", `nd:ml:${idx}`]); if (m) mails.push([idx, JSON.parse(m)]); }
+      await redis(st, ["SET", `nd:${id}:auth`, sha(newKey)]);
+      await redis(st, ["DEL", ...ex.cp.map((i) => `nd:ch:${i}`), ...ex.rc.map((h) => `nd:rc:${h}`), ...ex.legacy.map((c) => `nd:code:${c}`),
+        `nd:${id}:cp:a`, `nd:${id}:cp:b`, `nd:${id}:rc:a`, `nd:${id}:rc:b`, `nd:${id}:code:a`, `nd:${id}:code:b`]);
+      for (const [idx, m] of mails) await redis(st, ["SET", `nd:ml:${idx}`, JSON.stringify({ ...m, k: seal(newKey, serverKey()) })]);
+      const keep = (await devList()).find((d) => d.dev === body.dev);
+      await redis(st, ["DEL", DV]);
+      if (keep) await redis(st, ["HSET", DV, keep.dev, JSON.stringify({ slot: keep.slot, label: keep.label, first: keep.first, seen: Date.now() })]);
+      log("warn", "chave_trocada", {});
+      return res.status(200).json({ key: newKey });
     }
 
     // Avisos no celular do outro (Web Push). Cada aparelho guarda a própria inscrição.
@@ -341,9 +557,10 @@ module.exports = async (req, res) => {
     }
 
     if (body.op === "wipe") {
-      const [ca, cb] = await redis(st, ["GET", `nd:${id}:code:a`], ["GET", `nd:${id}:code:b`]);
-      const extra = [ca, cb].filter(Boolean).map((c) => `nd:code:${c}`);
-      await redis(st, ["DEL", H, V, PL, `nd:${id}:push`, `nd:${id}:auth`, `nd:${id}:code:a`, `nd:${id}:code:b`, ...extra]);
+      const ex = await spaceExtras(st, id);
+      await redis(st, ["DEL", H, V, PL, `${PL}:lock`, `nd:${id}:push`, `nd:${id}:nrl`, `nd:${id}:dev`, `nd:${id}:auth`,
+        `nd:${id}:code:a`, `nd:${id}:code:b`, `nd:${id}:cp:a`, `nd:${id}:cp:b`, `nd:${id}:rc:a`, `nd:${id}:rc:b`, `nd:${id}:ml:a`, `nd:${id}:ml:b`,
+        ...ex.legacy.map((c) => `nd:code:${c}`), ...ex.cp.map((i) => `nd:ch:${i}`), ...ex.rc.map((h) => `nd:rc:${h}`), ...ex.ml.map((i) => `nd:ml:${i}`)]);
       return res.status(200).json({ ok: true });
     }
 
@@ -362,11 +579,11 @@ module.exports = async (req, res) => {
         if (!unlocked(planStatus(planRaw))) return res.status(402).json({ error: "Esta parte é do Premium. O teste grátis acabou.", premium: true });
       }
       if (!body.data || typeof body.data !== "object" || Array.isArray(body.data)) return res.status(400).json({ error: "Dados inválidos." });
-      let value = body.data;
+      let value = cleanData(body.data);
       if (body.op === "merge") {
         const [cur] = await redis(st, ["HGET", H, field]);
         let base = {}; try { base = cur ? JSON.parse(cur) : {}; } catch {}
-        value = deepMerge(base, body.data);
+        value = deepMerge(base, value);
       }
       const json = JSON.stringify(value);
       if (json.length > MAX_DOC_BYTES) return res.status(413).json({ error: "Documento grande demais." });
@@ -378,7 +595,8 @@ module.exports = async (req, res) => {
 
     return res.status(400).json({ error: "Operação desconhecida." });
   } catch (e) {
-    console.error(e);
-    return res.status(500).json({ error: "Erro no servidor." });
+    if (e && e.status === 400) return res.status(400).json({ error: "Dados inválidos." });
+    log("error", "erro_servidor", { op: String(body.op || "").slice(0, 20), msg: String((e && e.message) || e).slice(0, 120) });
+    return res.status(500).json({ error: "Erro no servidor. Tente de novo em instantes." });
   }
 };

@@ -171,7 +171,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .tab[aria-current="page"] svg{stroke-width:2.2}
 .field{display:flex;flex-direction:column;gap:6px}
 .field > span{font-size:13px;font-weight:600;color:var(--muted)}
-input[type=text],input[type=date],input[type=number],input[type=url],textarea,select{width:100%;border:1px solid var(--line-2);background:var(--surface-2);border-radius:14px;padding:12px 14px;min-height:46px;outline:none}
+input[type=text],input[type=email],input[type=date],input[type=number],input[type=url],textarea,select{width:100%;border:1px solid var(--line-2);background:var(--surface-2);border-radius:14px;padding:12px 14px;min-height:46px;outline:none}
 input:focus,textarea:focus,select:focus{border-color:var(--accent);background:var(--surface-solid)}
 textarea{resize:vertical;min-height:96px}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
@@ -444,6 +444,12 @@ details summary::-webkit-details-marker{display:none}
 .faq details p{color:var(--muted);font-size:14px;margin-top:8px}
 .pwcta{position:sticky;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:5;margin-top:14px}
 .pwcta .btn{width:100%;background:#8E6BE8;border-color:#8E6BE8;color:#fff;box-shadow:0 14px 30px rgba(110,80,210,.35)}
+.dwrap{position:relative;display:block;width:100%}
+.dwrap input{padding-right:52px}
+.dwrap .dpick{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;border:0;background:transparent;color:var(--accent);border-radius:12px;display:grid;place-items:center;cursor:pointer}
+.dwrap .dpick:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.dwrap .dnative{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+.inline .dwrap{flex:1;min-width:0}
 </style>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2BB592"/><stop offset="1" stop-color="#F2785C"/></linearGradient></defs></svg>
@@ -716,16 +722,48 @@ const ic = (n, cls="") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden
 
 /* ===================== Utilidades ===================== */
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+/* @datas:inicio
+   Datas do app: guardadas como texto ISO (aaaa-mm-dd) ou instante UTC, mostradas em pt-BR (dd/mm/aaaa)
+   e sempre no fuso de São Paulo, para o casal ver o mesmo "hoje" nos dois celulares.
+   Este bloco é testado por nos-dois/tests/datas.test.js: não use nada de fora dele aqui dentro. */
+const TZ = "America/Sao_Paulo";
 const pad = n => String(n).padStart(2,"0");
-const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const _tzf = new Intl.DateTimeFormat("en-US", {timeZone:TZ, hourCycle:"h23", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit"});
+function tzParts(d){ const o = {}; _tzf.formatToParts(d).forEach(p => { o[p.type] = p.value; }); return {y:+o.year, m:+o.month, d:+o.day, h:(+o.hour)%24, mi:+o.minute, s:+o.second}; }
+const isoOf = d => { const p = tzParts(d); return `${p.y}-${pad(p.m)}-${pad(p.d)}`; };
 const today = () => isoOf(new Date());
+const hhmm = iso => { const p = tzParts(new Date(iso)); return `${pad(p.h)}:${pad(p.mi)}`; };
 const dayNum = s => { const [y,m,d] = s.split("-").map(Number); return Date.UTC(y,m-1,d)/864e5; };
 const isoN = n => { const d = new Date(n*864e5); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`; };
 const addDays = (s,k) => isoN(dayNum(s)+k);
-const addMonths = (s,k) => { const [y,m,d] = s.split("-").map(Number); const last = new Date(y, m-1+k+1, 0).getDate(); const t = new Date(y, m-1+k, Math.min(d,last)); return isoOf(t); };
+const monthLen = (y,m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const addMonths = (s,k) => { const [y,m,d] = s.split("-").map(Number); const t = y*12 + (m-1) + k, ny = Math.floor(t/12), nm = t - ny*12 + 1; return `${ny}-${pad(nm)}-${pad(Math.min(d, monthLen(ny, nm)))}`; };
 const diff = (a,b) => dayNum(b) - dayNum(a);
-const fmt = (s, o={day:"numeric",month:"short",year:"numeric"}) => { const [y,m,d]=s.split("-").map(Number); return new Date(y,m-1,d).toLocaleDateString("pt-BR",o); };
+const weekdayOf = s => new Date(dayNum(s)*864e5).getUTCDay(); // 0 = domingo
+const daysTogether = (start, t) => start ? Math.max(0, diff(start, t)) : 0;
+// Hora de parede em São Paulo -> instante (Date). Ex.: ("2026-12-24","22:00") -> 2026-12-25T01:00:00Z
+function zonedToUtc(isoDate, hm){ const [y,m,d] = isoDate.split("-").map(Number); const [h,mi] = String(hm||"00:00").split(":").map(Number);
+  const want = Date.UTC(y, m-1, d, h, mi); let t = want;
+  for(let i=0;i<3;i++){ const p = tzParts(new Date(t)); const got = Date.UTC(p.y, p.m-1, p.d, p.h, p.mi); if(got===want) break; t += want - got; }
+  return new Date(t); }
+const validIso = s => { if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s||""))) return false; const [y,m,d] = s.split("-").map(Number); return y>=1900 && y<=2200 && m>=1 && m<=12 && d>=1 && d<=monthLen(y,m); };
+const toBR = s => validIso(s) ? s.split("-").reverse().join("/") : "";
+// Aceita só dia/mês/ano (pt-BR). "02/03/2026" é 2 de março, nunca 3 de fevereiro.
+function parseBR(t){ const m = String(t||"").trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/); if(!m) return null; const iso = `${m[3]}-${pad(m[2])}-${pad(m[1])}`; return validIso(iso) ? iso : null; }
+function maskBR(t){ const d = String(t||"").replace(/\D/g,"").slice(0,8); return d.length>4 ? `${d.slice(0,2)}/${d.slice(2,4)}/${d.slice(4)}` : d.length>2 ? `${d.slice(0,2)}/${d.slice(2)}` : d; }
+function parseHM(t){ const m = String(t||"").trim().match(/^(\d{1,2})(?:[:hH.]?(\d{2}))?$/); if(!m) return null; const h = +m[1], mi = +(m[2]||0); return h<24 && mi<60 ? `${pad(h)}:${pad(mi)}` : null; }
+function maskHM(t){ const d = String(t||"").replace(/\D/g,"").slice(0,4); return d.length>2 ? `${d.slice(0,2)}:${d.slice(2)}` : d; }
+function parseMY(t){ const m = String(t||"").trim().match(/^(\d{1,2})[\/.\-](\d{4})$/); if(!m) return null; const mo = +m[1]; return mo>=1 && mo<=12 ? `${m[2]}-${pad(mo)}` : null; }
+function maskMY(t){ const d = String(t||"").replace(/\D/g,"").slice(0,6); return d.length>2 ? `${d.slice(0,2)}/${d.slice(2)}` : d; }
+const toMY = s => /^\d{4}-\d{2}$/.test(String(s||"")) ? `${s.slice(5)}/${s.slice(0,4)}` : "";
+// Data pura (sem hora): formata ao meio-dia UTC para nunca "voltar um dia" em fuso nenhum.
+const fmt = (s, o={day:"numeric",month:"short",year:"numeric"}) => { const [y,m,d]=s.split("-").map(Number); return new Date(Date.UTC(y,m-1,d,12)).toLocaleDateString("pt-BR",{...o, timeZone:"UTC"}); };
 const fmtShort = s => fmt(s,{weekday:"short",day:"numeric",month:"short"});
+// Instante (ISO com hora ou milissegundos): mostrado no fuso de São Paulo.
+const fmtWhen = iso => new Date(iso).toLocaleString("pt-BR", {weekday:"short", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit", timeZone:TZ});
+const fmtTs = (t, o={day:"numeric",month:"short",year:"numeric"}) => new Date(t).toLocaleDateString("pt-BR", {...o, timeZone:TZ});
+const fmtNum = t => new Date(t).toLocaleDateString("pt-BR", {day:"2-digit", month:"2-digit", year:"numeric", timeZone:TZ});
+/* @datas:fim */
 const nf = n => Number(n).toLocaleString("pt-BR");
 const money = n => Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0});
 const pl = (n, one, many) => `${nf(n)} ${n===1?one:many}`;
@@ -753,7 +791,7 @@ function nextYearly(s){
   return {date:n, inDays:diff(t,n), turns:y-oy};
 }
 function inDaysText(n){ if(n===0) return "Hoje"; if(n===1) return "Amanhã"; if(n<0) return `Há ${pl(-n,"dia","dias")}`; return `Em ${pl(n,"dia","dias")}`; }
-function weekStart(){ const d=new Date(); d.setDate(d.getDate()-((d.getDay()+6)%7)); return isoOf(d); }
+function weekStart(){ const t = today(); return addDays(t, -((weekdayOf(t)+6)%7)); }
 function deepMerge(a,b){ const o = Array.isArray(a)?[...a]:{...a}; for(const k in b){ const v=b[k]; o[k] = (v && typeof v==="object" && !Array.isArray(v) && a && typeof a[k]==="object" && a[k] && !Array.isArray(a[k])) ? deepMerge(a[k],v) : v; } return o; }
 const lsGet = k => { try{ return localStorage.getItem(k); }catch(e){ return null; } };
 const ARTIFACT_URL = "https://claude.ai/artifact/C1zfUg9TcfSupjdprCTNUp";
@@ -769,7 +807,6 @@ const legalUrl = page => (/^https?:/.test(location.protocol) && mode !== "db" ? 
 const wa = text => "https://wa.me/?text=" + encodeURIComponent(text);
 const waBtn = (text, label, cls="btn sm soft") => `<a class="${cls}" href="${wa(text)}" target="_blank" rel="noopener">${ic("chat")} ${label}</a>`;
 function gcalUrl(e){ const d = e.date.replace(/-/g,""), n = addDays(e.date,1).replace(/-/g,""); let u = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.title)}&dates=${d}/${n}&details=${encodeURIComponent("Criado no Nós Dois")}`; if(e.yearly) u += "&recur=" + encodeURIComponent("RRULE:FREQ=YEARLY"); return u; }
-const hhmm = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const lsSet = (k,v) => { try{ v==null?localStorage.removeItem(k):localStorage.setItem(k,v); }catch(e){} };
 
 /* ===================== Estado e sincronização ===================== */
@@ -802,13 +839,16 @@ async function api(body){
 }
 function ensureSpace(){
   if(cloud) return Promise.resolve(cloud);
-  if(!spacePromise) spacePromise = api({op:"create"}).then(r => { cloud = {id:r.id, key:r.key}; lsSet(CLOUD_KEY, JSON.stringify(cloud)); resetPlan(); startPoll(); schedule(); return cloud; })
+  if(!spacePromise) spacePromise = api({op:"create"}).then(r => { cloud = {id:r.id, key:r.key}; lsSet(CLOUD_KEY, JSON.stringify(cloud)); resetPlan(); startPoll(); setTimeout(() => hello(true), 0); schedule(); return cloud; })
     .catch(e => { spacePromise = null; throw e; });
   return spacePromise;
 }
 function cloudWrite(body){ return ensureSpace().then(sp => api({...body, id:sp.id, key:sp.key})).then(r => { if(r && r.v) cloudVer = Math.max(cloudVer, r.v); }); }
 function resetPlan(){ plan = null; lsSet("nd-plan", null); }
-function cloudLost(){ resetPlan(); codes = null; lsSet(CLOUD_KEY, null); lsSet(CLOUD_CACHE, null); cloud = null; cloudVer = 0; S = blank(); me = null; lsSet("nd-me", null); toast("Este espaço não existe mais ou o link de convite está errado. Crie um novo."); schedule(); }
+// Apaga do aparelho tudo o que é do espaço: cópia local, chave do cofre, plano e marcas de lembretes.
+function clearLocalSpace(sp){ [CLOUD_KEY, CLOUD_CACHE, "nd-me", "nd-plan", "nd-hello", "nd-nudge-rec", LOCAL_KEY, `nd-vault-${(sp && sp.id) || mode}`].forEach(k => lsSet(k, null));
+  try{ Object.keys(localStorage).filter(k => k.startsWith("nd-vault-")).forEach(k => localStorage.removeItem(k)); }catch(e){} }
+function cloudLost(){ resetPlan(); codes = null; lsSet(CLOUD_KEY, null); lsSet(CLOUD_CACHE, null); cloud = null; cloudVer = 0; S = blank(); me = null; lsSet("nd-me", null); toast("Este aparelho foi desconectado do espaço. Entre de novo com o código de entrada ou com a folha de recuperação."); schedule(); }
 async function pull(){
   if(!cloud || inflight > 0) return;
   try{
@@ -832,16 +872,62 @@ function loadCodes(regen){
 }
 const siteUrl = () => `${location.origin}${location.pathname}`;
 const codeInvite = slot => `Oi! Criei o nosso espaço no Nós Dois. Abra o app (ou ${siteUrl()}), toque em "Tenho um código" e digite: ${fmtCode(codes && codes[slot])}`;
+async function enterSpace(r, inputId){
+  if(pollT){ clearInterval(pollT); pollT = null; }
+  cloud = {id:r.id, key:r.key}; lsSet(CLOUD_KEY, JSON.stringify(cloud)); lsSet(CLOUD_CACHE, null); resetPlan();
+  me = r.slot; lsSet("nd-me", r.slot); cloudVer = 0; codes = null; access = null; S = blank(); view = "home";
+  if(inputId) clearIds.add(inputId);
+  await pull(); startPoll(); hello(true); pushCheck().then(scheduleBg); toast(`Pronto, ${nameOf(r.slot)}! Você entrou no espaço de vocês.`);
+}
 function joinWithCode(raw, inputId){
   const code = String(raw||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
   if(code.length !== 8){ toast("O código tem 8 letras e números, como ABCD-2345."); return; }
-  api({op:"join", code}).then(async r => {
-    if(pollT){ clearInterval(pollT); pollT = null; }
-    cloud = {id:r.id, key:r.key}; lsSet(CLOUD_KEY, JSON.stringify(cloud)); lsSet(CLOUD_CACHE, null); resetPlan();
-    me = r.slot; lsSet("nd-me", r.slot); cloudVer = 0; codes = null; S = blank(); view = "home";
-    if(inputId) clearIds.add(inputId);
-    await pull(); startPoll(); pushCheck().then(scheduleBg); toast(`Pronto, ${nameOf(r.slot)}! Você entrou no espaço de vocês.`);
-  }).catch(e => toast(e.message || "Não deu para entrar. Tente de novo."));
+  api({op:"join", code}).then(r => enterSpace(r, inputId)).catch(e => toast(e.message || "Não deu para entrar. Tente de novo."));
+}
+
+/* ----- Acesso: aparelhos conectados, folha de recuperação e e-mail de recuperação ----- */
+let features = {email:false}, access = null, accessLoading = false;
+const myDev = () => { let d = lsGet("nd-dev"); if(!d || !/^[a-z0-9]{8,40}$/.test(d)){ d = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => (b % 36).toString(36)).join(""); lsSet("nd-dev", d); } return d; };
+function devLabel(){ const u = navigator.userAgent || "";
+  const os = /Android/i.test(u) ? "Android" : /iPhone|iPad|iPod/i.test(u) ? "iPhone/iPad" : /Mac OS X/i.test(u) ? "Mac" : /Windows/i.test(u) ? "Windows" : /Linux/i.test(u) ? "Linux" : "Aparelho";
+  const br = /EdgA?\//.test(u) ? "Edge" : /SamsungBrowser/.test(u) ? "Samsung Internet" : /Firefox|FxiOS/.test(u) ? "Firefox" : /CriOS|Chrome/.test(u) ? "Chrome" : /Safari/.test(u) ? "Safari" : "Navegador";
+  let app = false; try{ app = matchMedia("(display-mode: standalone)").matches; }catch(e){}
+  return `${os} · ${br}${app ? " · app" : ""}`; }
+function hello(force){ if(mode!=="cloud" || !cloud || !me) return; const last = Number(lsGet("nd-hello")) || 0; if(!force && Date.now() - last < 12*3600e3) return;
+  lsSet("nd-hello", String(Date.now())); api({op:"hello", id:cloud.id, key:cloud.key, slot:me, dev:myDev(), label:devLabel()}).catch(() => lsSet("nd-hello", null)); }
+function loadAccess(){ if(mode!=="cloud" || !cloud || accessLoading) return; accessLoading = true;
+  api({op:"devices", id:cloud.id, key:cloud.key}).then(r => { access = r; }).catch(e => { if(e.code==="auth") cloudLost(); }).finally(() => { accessLoading = false; scheduleBg(); }); }
+function showRecoverySheet(code){
+  openSheet("Sua folha de recuperação", `<p class="small">Se você perder este celular e o código de entrada, este código devolve o seu acesso. Ele vale <b>uma vez</b> e aparece <b>só agora</b>.</p>
+    <div class="codebox" style="font-size:17px">${esc(code)}</div>
+    <p class="small muted">Guarde fora do celular: anote no papel, imprima ou salve num gerenciador de senhas. Quem tiver este código entra no espaço de vocês.</p>`, null,
+    {extra:`<button type="button" class="btn ghost block" data-act="copyText" data-t="${esc(code)}">Copiar</button><button type="button" class="btn ghost block" data-act="saveRecovery" data-t="${esc(code)}">Baixar em arquivo</button><button type="button" class="btn block" data-act="closeSheet">Já guardei</button>`});
+}
+function makeRecovery(){ if(!cloud) return Promise.resolve();
+  return api({op:"recoveryCreate", id:cloud.id, key:cloud.key, slot:me}).then(r => { access = access ? {...access, recovery:{...access.recovery, [me]:true}} : null; showRecoverySheet(r.code); loadAccess(); })
+    .catch(e => toast(e.message || "Não deu para criar a folha agora. Tente de novo.")); }
+const seenText = t => { const m = Math.round((Date.now() - t) / 60000); if(m < 2) return "agora"; if(m < 60) return `há ${m} min`; const h = Math.round(m / 60); if(h < 24) return `há ${pl(h,"hora","horas")}`; return `em ${fmtNum(t)}`; };
+function accessSection(){
+  if(mode!=="cloud" || !cloud) return "";
+  if(!access){ loadAccess(); return `<div class="section" style="margin-bottom:22px"><h3>Acesso e segurança</h3><section class="card"><p class="small muted">Carregando…</p></section></div>`; }
+  const mine = !!(access.recovery||{})[me], dev = myDev();
+  const devs = (access.devices||[]).map(d => `<li class="row between" style="gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span class="grow"><b class="small">${esc(d.label||"Aparelho")}</b>${d.dev===dev?` <span class="chip" style="pointer-events:none">este aparelho</span>`:""}<br><span class="small muted">${esc(nameOf(d.slot))} · último acesso ${esc(seenText(d.seen))}</span></span></li>`).join("");
+  return `<div class="section" style="margin-bottom:22px"><h3>Acesso e segurança</h3><section class="card stack">
+    <div class="stack" style="gap:6px"><b>Folha de recuperação</b>
+      <p class="small muted">${mine ? "Você já tem uma folha guardada. Criar outra faz a anterior parar de valer." : "Você ainda não tem. Sem ela, perder o celular e o código pode bloquear o seu acesso."}</p>
+      <button class="btn sm ${mine?"ghost":""}" data-act="makeRecovery"${mine?' data-confirm="1"':""}>${mine ? "Criar uma nova" : "Criar minha folha de recuperação"}</button></div>
+    ${access.emailAvailable ? `<div class="hr"></div><div class="stack" style="gap:6px"><b>E-mail de recuperação</b>
+      ${(access.email||{})[me] ? `<p class="small muted">Cadastrado. Se precisar, peça o link em "Perdi o acesso", na tela de entrada.</p><button class="btn sm ghost" data-act="emailRemove">Tirar o e-mail</button>`
+        : `<form class="inline" data-form="emailSet"><input type="email" id="recEmail" name="email" required autocomplete="email" placeholder="seu@email.com" aria-label="E-mail de recuperação"><button class="btn" type="submit">Salvar</button></form><p class="small muted">Opcional. Guardamos só um resumo (hash) do endereço, nunca o e-mail em si.</p>`}</div>` : ""}
+    <div class="hr"></div><div class="stack" style="gap:6px"><b>Aparelhos conectados</b>
+      <ul style="list-style:none;margin:0;padding:0">${devs || `<li class="small muted">Nenhum aparelho registrado ainda.</li>`}</ul>
+      <p class="small muted">Perdeu um celular ou acha que alguém entrou? Desconecte todos os outros: os dois códigos de entrada mudam e ${esc(nameOf(other(me)))} entra de novo com o código novo.</p>
+      <button class="btn sm danger" data-act="rotateAll">Desconectar todos os outros aparelhos</button></div>
+  </section></div>`;
+}
+function recoveryNudge(){
+  if(mode!=="cloud" || !cloud || !me || !access || (access.recovery||{})[me] || lsGet("nd-nudge-rec")===today()) return "";
+  return `<section class="card row" style="gap:12px;border-color:var(--accent)"><span style="font-size:26px" aria-hidden="true">🔑</span><div class="grow"><b>Guarde uma folha de recuperação</b><p class="small muted">Não há login por e-mail obrigatório: se perder o celular e o código, a folha devolve o acesso.</p></div><div class="stack" style="gap:6px"><button class="btn sm" data-act="makeRecovery">Criar</button><button class="btn sm ghost" data-act="nudgeLater">Depois</button></div></section>`;
 }
 function startPoll(){ if(pollT) return; pollT = setInterval(()=>{ if(document.visibilityState==="visible") pull(); }, 4000);
   document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible") pull(); }); }
@@ -902,7 +988,7 @@ let feedWho = "todos";
 function atividade(){
   const pn = nameOf(other(me));
   const items = Object.values(S.feed).filter(f => feedWho==="todos" || f.by===feedWho).sort((x,y)=>x.at<y.at?1:-1).slice(0,120);
-  const dayOf = iso => { const d = new Date(iso); return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-"); };
+  const dayOf = iso => isoOf(new Date(iso));
   const label = d => { const n = diff(d, today()); return n===0 ? "Hoje" : n===1 ? "Ontem" : cap1(fmt(d,{weekday:"long",day:"numeric",month:"long"})); };
   const mineText = t => t.replace(/\bpara você\b/g, `para ${pn}`).replace(/\bcom você\b/g, `com ${pn}`).replace(/\bseu recado\b/g, `recado de ${pn}`);
   let html = "", cur = null;
@@ -918,7 +1004,7 @@ function atividade(){
 /* ===================== Cardápio e receitas ===================== */
 let mealWeek = 0;
 const MEALS = [["l","Almoço"],["d","Jantar"]];
-const mealWeekStart = off => { const t = today(); const wd = (new Date(t+"T12:00:00").getDay()+6)%7; return addDays(t, -wd + off*7); };
+const mealWeekStart = off => { const t = today(); const wd = (weekdayOf(t)+6)%7; return addDays(t, -wd + off*7); };
 function cardapio(){
   const st = mealWeekStart(mealWeek), days = [...Array(7)].map((_,i)=>addDays(st,i)), t = today();
   const rc = Object.keys(S.recipes).length;
@@ -1135,8 +1221,6 @@ function memoryOfWeek(){
 /* ----- Recado com hora marcada ----- */
 const nowIso = () => new Date().toISOString();
 const recadoVisible = r => !!r && !!(r.text || r.photo) && (!r.showAt || r.showAt <= nowIso());
-const fmtWhen = iso => new Date(iso).toLocaleString("pt-BR", {weekday:"short", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
-const localDT = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 function checkScheduledRecado(){
   if(!me || mode === "demo" || mode === "loading" || !C()) return;
   const r = S.meta["recado_" + other(me)]; if(!r || !r.showAt || r.showAt > nowIso()) return;
@@ -1369,7 +1453,7 @@ function openEgg(){
   burst("confetti"); chime("win");
   openSheet("Juntos há…", `<div class="egg" id="eggLive"></div><p class="small muted" style="text-align:center">Desde ${esc(fmt(c.start, {day:"numeric", month:"long", year:"numeric"}))}. E contando. 💚</p>`, null,
     {extra:`<button type="button" class="btn block" data-act="closeSheet">Que lindo</button>`});
-  const [y, m, d] = c.start.split("-").map(Number), base = new Date(y, m - 1, d).getTime();
+  const base = zonedToUtc(c.start, "00:00").getTime();
   const upd = () => { const el = document.getElementById("eggLive"); if(!el){ clearInterval(eggTimer); return; }
     const s = Math.floor((Date.now() - base) / 1000);
     el.innerHTML = [[Math.floor(s / 86400), "dias"], [Math.floor(s / 3600), "horas"], [Math.floor(s / 60), "minutos"], [s, "segundos"]].map(([n, l]) => `<div><b class="num">${nf(n)}</b><span>${l}</span></div>`).join(""); };
@@ -1379,6 +1463,8 @@ function openEgg(){
 /* ----- Cartões do início ----- */
 function delightCards(){
   const t = today(), pn = nameOf(other(me)), out = [];
+  if(mode==="cloud" && cloud && !access) loadAccess();
+  { const n = recoveryNudge(); if(n) out.push(n); }
   const sd = specialDay();
   if(sd){ fxOnce(fxKey(`sd-${sd.k}-${t}`), sd.k === "namorados" ? "hearts" : "confetti", "win");
     const btn = sd.k === "niver" && sd.who !== me ? `<button class="btn sm" data-act="go" data-v="recado">Recado</button>` : sd.k === "anonovo" && t.slice(5) === "12-31" ? `<button class="btn sm" data-act="retroOpen" data-m="${monthOf(t)}">Ver</button>` : "";
@@ -1391,7 +1477,7 @@ function delightCards(){
   const wk = weekNo(), mem = lsGet(fxKey("memx-" + wk)) ? null : memoryOfWeek();
   if(mem) out.push(`<section class="card stack memory" style="gap:8px"><div class="row between"><span class="eyebrow">💭 Lembra disso?</span><button class="hbtn" data-act="memDismiss" data-w="${wk}" aria-label="Fechar">${ic("plus")}</button></div>
     <p class="small muted">${esc(agoText(mem.d))}, ${esc(mem.a.slot === me ? "você" : nameOf(mem.a.slot))} respondeu:</p><b>${esc(mem.a.q || "")}</b><p class="answer">“${esc(String(mem.a.text).slice(0, 220))}”</p></section>`);
-  if(new Date().getDay() === 0){ const th = thanksIn(addDays(t, -6), t), n = th.a + th.b;
+  if(weekdayOf(today()) === 0){ const th = thanksIn(addDays(t, -6), t), n = th.a + th.b;
     if(n) out.push(`<section class="card special"><span class="sp-emoji">🫙</span><div class="grow"><span class="eyebrow">Pote de gratidão da semana</span><b>Vocês se agradeceram ${pl(n,"vez","vezes")}</b><p class="small muted">${esc(nameOf("a"))}: ${th.a} · ${esc(nameOf("b"))}: ${th.b}</p></div></section>`); }
   const pm = shiftMonth(monthOf(t), -1);
   if(Number(t.slice(8)) <= 7 && !lsGet(fxKey("retrox-" + pm))){ const rd = retroData(pm);
@@ -1408,7 +1494,6 @@ const PREMIUM_VIEWS = {cardapio:"Cardápio da semana", receitas:"Receitas", cont
 const planOn = () => mode==="cloud" && plan && plan.status;
 const isLocked = v => planOn() && plan.status==="free" && !!PREMIUM_VIEWS[v];
 const daysLeft = t => Math.max(0, Math.ceil((t - Date.now()) / 86400000));
-const fmtTs = (t, o={day:"numeric",month:"short",year:"numeric"}) => new Date(t).toLocaleDateString("pt-BR", o);
 function setPlan(p){
   if(!p) return; const was = plan && plan.status; const raw = JSON.stringify(p); if(raw!==JSON.stringify(plan)) lsSet("nd-plan", raw); plan = p;
   if(mode==="cloud" && was==="trial" && p.status==="free" && lsGet("nd-trial-ended")!==String(p.trialEnds)){ lsSet("nd-trial-ended", String(p.trialEnds)); setTimeout(trialEndedSheet, 400); }
@@ -1646,6 +1731,14 @@ function showPop(){
   el.hidden = false; clearTimeout(popT); popT = setTimeout(showPop, e.raw ? 12000 : 7000);
 }
 
+// Link do e-mail de recuperação (#recuperar=...): vale uma vez; funciona com o app fechado ou já aberto.
+function recoverFromHash(){
+  const rl = location.hash.match(/^#recuperar=([A-Za-z0-9_-]{30,60})$/); if(!rl) return;
+  try{ history.replaceState(null, "", location.pathname); }catch(e){}
+  if(mode!=="cloud"){ toast("Abra o link no app conectado à internet."); return; }
+  api({op:"emailRedeem", token:rl[1]}).then(r => enterSpace(r).then(() => setTimeout(() => toast("Você voltou! Se quiser, crie uma folha de recuperação em Ajustes."), 1800)))
+    .catch(e => toast(e.message || "Este link já foi usado ou venceu. Peça outro."));
+}
 async function boot(){
   let d = null;
   try{ if(window.claude && typeof window.claude.use === "function") d = await window.claude.use("db"); }catch(e){ d = null; }
@@ -1666,7 +1759,7 @@ async function boot(){
     const m = location.hash.match(/^#entrar-([a-f0-9]{8,32})-([a-f0-9]{16,64})$/);
     // links antigos com a chave não abrem mais o espaço (não dava para revogá-los); quem entra usa o próprio código
     if(m){ try{ history.replaceState(null, "", location.pathname); }catch(e){} setTimeout(()=>toast("Esse link antigo não funciona mais. Peça o código de 8 letras e toque em \"Tenho um código\"."), 900); }
-    let avail = false, offline = false; try{ const pg = await api({op:"ping"}); avail = !!pg.storage; contact = pg.contact || null; }catch(e){ offline = true; }
+    let avail = false, offline = false; try{ const pg = await api({op:"ping"}); avail = !!pg.storage; contact = pg.contact || null; features = pg.features || features; }catch(e){ offline = true; }
     try{ cloud = JSON.parse(lsGet(CLOUD_KEY) || "null"); }catch(e){ cloud = null; }
     if(avail || (offline && cloud)){
       mode = "cloud";
@@ -1680,7 +1773,8 @@ async function boot(){
     mode = "local"; loadLocal();
   }
   const hv = location.hash.match(/^#ver-([a-z]+)$/); if(hv){ view = hv[1]; try{ history.replaceState(null, "", location.pathname); }catch(e){} }
-  if(mode==="cloud") pushCheck().then(scheduleBg);
+  recoverFromHash(); addEventListener("hashchange", recoverFromHash);
+  if(mode==="cloud"){ pushCheck().then(scheduleBg); hello(); }
   schedule();
 }
 if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", ev => {
@@ -1716,7 +1810,7 @@ function ring(frac, big, small){ const r = 40, C = 2*Math.PI*r, f = Math.max(0, 
   return `<div class="ring" role="img" aria-label="${esc(big)} ${esc(small)}"><svg viewBox="0 0 96 96"><circle class="tr" cx="48" cy="48" r="${r}"/><circle class="pg" cx="48" cy="48" r="${r}" stroke-dasharray="${(C*f).toFixed(1)} ${C.toFixed(1)}"/></svg><div class="lb"><div>${esc(big)}<small>${esc(small)}</small></div></div></div>`; }
 function weekBars(){ const t = today(); const L = ["D","S","T","Q","Q","S","S"];
   return `<div class="weekbars" aria-label="Respostas dos últimos 7 dias">${[6,5,4,3,2,1,0].map(k => { const d = addDays(t,-k); const n = (ans(d,"a")?1:0) + (ans(d,"b")?1:0);
-    return `<div class="${k===0?"now":""}" title="${n} de 2"><i class="h${n}"></i><span>${L[new Date(d+"T12:00:00").getDay()]}</span></div>`; }).join("")}</div>`; }
+    return `<div class="${k===0?"now":""}" title="${n} de 2"><i class="h${n}"></i><span>${L[weekdayOf(d)]}</span></div>`; }).join("")}</div>`; }
 const bothDone = date => !!(ans(date,"a") && ans(date,"b"));
 function streakNow(){
   const t = dayNum(today()); let d = bothDone(isoN(t)) ? t : t-1; let n = 0, graceAt = -99, guard = 0;
@@ -1886,19 +1980,24 @@ function onboarding(){
     <form class="card stack" data-form="setup">
       <label class="field"><span>Seu nome</span><input type="text" id="sA" name="a" required maxlength="40" placeholder="Ex.: Lucas" autocomplete="given-name"></label>
       <label class="field"><span>Nome de quem você ama</span><input type="text" id="sB" name="b" required maxlength="40" placeholder="Ex.: Bia"></label>
-      <label class="field"><span>Desde quando vocês estão juntos?</span><input type="date" id="sStart" name="start" required max="${today()}"></label>
+      <label class="field"><span>Desde quando vocês estão juntos?</span>${dateIn({id:"sStart", name:"start", required:true, max:today()})}</label>
       <div class="field"><span>Filhos fazem parte da história de vocês?</span>
         <div class="seg">${Object.entries(STAGES).map(([k,v])=>`<label><input type="checkbox" name="st_${k}" id="st_${k}"><span>${v}</span></label>`).join("")}</div>
         <span class="small muted" style="font-weight:400">Podem marcar mais de uma opção e mudar depois.</span>
       </div>
       <label class="row small" style="gap:10px;align-items:flex-start"><input type="checkbox" id="sTerms" name="terms" required style="width:22px;height:22px;margin-top:1px;flex:none"><span>Li e aceito a <a href="${legalUrl("privacidade")}" target="_blank" rel="noopener">Política de Privacidade</a> e os <a href="${legalUrl("termos")}" target="_blank" rel="noopener">Termos de Uso</a>, inclusive o uso de dados de gestação e dos filhos que eu escolher guardar.</span></label>
       <button class="btn block" type="submit">Criar o nosso espaço</button>
+      ${mode==="cloud" ? `<p class="small muted row" style="gap:8px;align-items:flex-start">${ic("lock")}<span><b>Importante:</b> não há login por e-mail. O acesso é pelo código de entrada de cada um. Se vocês perderem o celular e o código, podem perder o acesso. Depois de criar, guarde a folha de recuperação que o app vai oferecer.</span></p>` : ""}
     </form>
     ${mode==="cloud" ? `<form class="card stack" data-form="join" style="border-color:var(--accent)">
       <h3>Tenho um código</h3>
       <p class="small muted">Se a outra pessoa já criou o espaço de vocês, digite o código que ela mandou. Ao entrar, você aceita a <a href="${legalUrl("privacidade")}" target="_blank" rel="noopener">Política de Privacidade</a> e os <a href="${legalUrl("termos")}" target="_blank" rel="noopener">Termos</a>.</p>
       <div class="inline"><input type="text" id="joinCode" name="code" required maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="ABCD-2345" aria-label="Código do casal" style="text-transform:uppercase;letter-spacing:.08em"><button class="btn" type="submit">Entrar</button></div>
     </form>` : ""}
+    ${mode==="cloud" ? `<details class="card" id="lostBox"><summary><b>Perdi o acesso</b></summary><div class="stack" style="margin-top:12px">
+      <form class="stack" data-form="recover" style="gap:8px"><label class="field" style="margin:0"><span>Código da folha de recuperação</span><input type="text" id="recCode" name="code" required autocomplete="off" autocapitalize="characters" maxlength="24" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" style="text-transform:uppercase;letter-spacing:.04em"></label><button class="btn" type="submit">Recuperar acesso</button></form>
+      ${features.email ? `<div class="hr"></div><form class="stack" data-form="emailLink" style="gap:8px"><label class="field" style="margin:0"><span>Ou receba um link no e-mail de recuperação</span><input type="email" id="recLinkEmail" name="email" required autocomplete="email" placeholder="seu@email.com"></label><button class="btn ghost" type="submit">Enviar link</button></form>` : ""}
+      <p class="small muted">Também dá para pedir à outra pessoa: em Ajustes, ela vê o seu código de entrada.</p></div></details>` : ""}
     <button class="btn ghost block" data-act="demo">Ver uma demonstração antes</button>
     <p class="small muted row" style="gap:8px;align-items:flex-start">${ic("shield")}<span>Sem anúncios. O que vocês escrevem fica só no espaço de vocês, não é vendido nem compartilhado, e pode ser apagado a qualquer momento em Ajustes.</span></p>
     ${mode==="cloud" ? `<p class="small muted">Depois, mande o código de entrada pelo WhatsApp: cada um entra no próprio celular, com o próprio código.</p>` : mode==="local" ? `<p class="small muted">Neste modo os dados ficam só neste aparelho.</p>` : `<p class="small muted">Depois, compartilhem este app entre vocês como Colaborador(a) para os dois verem e editarem tudo em tempo real.</p>`}
@@ -2139,7 +2238,7 @@ function taskForm(t={}){
   <div class="field"><span>Quem faz</span><div class="seg">
     ${[[me,"Eu"],[other(me),pn],["ambos","Os dois"]].map(([v,l])=>`<label><input type="radio" name="who" value="${v}" ${who===v?"checked":""}><span>${esc(l)}</span></label>`).join("")}
   </div></div>
-  <label class="field"><span>Até quando</span><input type="date" id="tDue" name="due" value="${esc(t.due||"")}"></label>
+  <label class="field"><span>Até quando</span>${dateIn({id:"tDue", name:"due", value:t.due})}</label>
   <div class="seg">${[["Hoje",today()],["Amanhã",addDays(today(),1)],["Sem data",""]].map(([l,v])=>`<button type="button" class="btn sm ghost" data-act="setDue" data-v="${v}">${l}</button>`).join("")}</div>
   <div class="field"><span>Categoria</span><div class="seg">${TASK_CATS.map(cn=>`<label><input type="radio" name="cat" value="${cn}" ${(t.cat||"Casa")===cn?"checked":""}><span>${cn}</span></label>`).join("")}</div></div>
   <div class="field"><span>Repetir</span><div class="seg">${[["","Não"],["diaria","Todo dia"],["semanal","Toda semana"],["mensal","Todo mês"]].map(([v,l])=>`<label><input type="radio" name="repeat" value="${v}" ${(t.repeat||"")===v?"checked":""}><span>${l}</span></label>`).join("")}</div></div>`;
@@ -2223,7 +2322,7 @@ function familia(){
 function pregnancySection(){
   const c = C(); const pg = pregnancy();
   if(!pg) return `<section class="hero stack"><span class="eyebrow">Esperando um bebê</span><h2>Quando o bebê deve chegar?</h2>
-    <form class="inline" data-form="setDue"><input type="date" id="dueIn" name="due" required min="${today()}" aria-label="Data prevista do parto"><button class="btn" type="submit">Salvar</button></form>
+    <form class="inline" data-form="setDue">${dateIn({id:"dueIn", name:"due", required:true, min:today(), label:"Data prevista do parto"})}<button class="btn" type="submit">Salvar</button></form>
     <p class="small muted">Com a data prevista, o app mostra a semana da gestação e a contagem regressiva.</p></section>`;
   const cons = upcoming().filter(e=>e.type==="consulta" && !e.auto).slice(0,3);
   const enx = Object.entries(S.lists).find(([,l])=>l.title===TEMPLATES.enxoval.title);
@@ -2330,7 +2429,7 @@ function recado(){
       <label class="field"><span>Seu recado</span><textarea id="recText" name="text" maxlength="140" rows="2" placeholder="Curto, pra ler de relance." style="min-height:64px"></textarea></label>
       ${draftImg ? `<img class="photo" src="${esc(draftImg)}" alt="Foto escolhida"><button type="button" class="btn sm ghost" data-act="recPhotoClear">Tirar a foto</button>` : `<button type="button" class="btn ghost block" data-act="recPhoto">${ic("image")} Foto</button>`}
       <details id="recSched"><summary>⏰ Agendar para depois</summary><div class="stack" style="gap:8px;margin-top:10px">
-        <input type="datetime-local" id="recWhen" name="when" min="${localDT(new Date())}" aria-label="Quando o recado aparece">
+        <div class="row" style="gap:8px"><label class="field grow" style="margin:0"><span>Dia</span>${dateIn({id:"recWhenD", name:"when_d", min:today()})}</label><label class="field" style="margin:0;width:110px"><span>Hora</span>${timeIn({id:"recWhenT", name:"when_t"})}</label></div>
         <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="chip" data-act="recWhenPreset" data-v="amanha7">Amanhã às 7h</button><button type="button" class="chip" data-act="recWhenPreset" data-v="noite">Hoje às 22h</button></div>
         <span class="small muted">O recado fica guardado e só aparece para ${esc(pn)} na hora marcada, com um aviso na tela.</span></div></details>
       <button class="btn block" type="submit">${ic("phone")} Colocar na tela de ${esc(pn)}</button>
@@ -2417,7 +2516,7 @@ function planos(){
   <button class="btn fab" data-act="newPlan">${ic("plus")} Novo plano</button>`;
 }
 const planForm = (p={}) => `<label class="field"><span>Meta</span><input type="text" id="plTitle" name="title" required maxlength="80" value="${esc(p.title||"")}" placeholder="Ex.: Viagem de aniversário"></label>
-  <label class="field"><span>Até quando (opcional)</span><input type="month" id="plWhen" name="when" value="${esc(p.when||"")}"></label>
+  <label class="field"><span>Até quando (opcional)</span>${monthIn({id:"plWhen", name:"when", value:p.when})}</label>
   <label class="field"><span>Passos (um por linha)</span><textarea id="plSteps" name="steps" rows="6" placeholder="Escolher o destino&#10;Guardar R$ 300 por mês&#10;Reservar a pousada">${esc((p.steps||[]).map(x=>x.t).join("\n"))}</textarea></label>`;
 
 /* ----- Cápsulas ----- */
@@ -2569,7 +2668,7 @@ function billForm(b={}){ const pn = nameOf(other(me)); const o = b.id ? ownerOf(
   <div class="field"><span>De quem é o gasto</span><div class="seg">${[["casal","Do casal"],[me,"Meu"],[other(me),`De ${pn}`]].map(([v,l])=>`<label><input type="radio" name="owner" value="${v}" ${o===v?"checked":""}><span>${esc(l)}</span></label>`).join("")}</div></div>
   <div class="field"><span>Quem pagou</span><div class="seg">${[[me,"Eu"],[other(me),pn]].map(([v,l])=>`<label><input type="radio" name="paidBy" value="${v}" ${(b.paidBy||me)===v?"checked":""}><span>${esc(l)}</span></label>`).join("")}</div></div>
   <div class="field"><span>Categoria</span><div class="seg">${BILL_CATS.map(c=>`<label><input type="radio" name="category" value="${c}" ${(b.category||"Mercado")===c?"checked":""}><span>${c}</span></label>`).join("")}</div></div>
-  <label class="field"><span>Data</span><input type="date" id="bDate" name="date" value="${esc(b.date||today())}"></label>
+  <label class="field"><span>Data</span>${dateIn({id:"bDate", name:"date", value:b.date||today()})}</label>
   <p class="small muted">Do casal: quem não pagou deve a metade. De um só, pago pelo outro: deve o valor todo. Pago pela própria pessoa: só entra no resumo.</p>`; }
 function fixedForm(f={}){ const pn = nameOf(other(me)); const o = f.owner||"casal";
   return `<label class="field"><span>Conta</span><input type="text" id="fTitle" name="title" required maxlength="60" value="${esc(f.title||"")}" placeholder="Ex.: Aluguel, Luz, Internet"></label>
@@ -2593,7 +2692,7 @@ function datas(){
 }
 function dateForm(d={}){
   return `<label class="field"><span>Nome</span><input type="text" id="dTitle" name="title" required maxlength="80" value="${esc(d.title||"")}" placeholder="Ex.: Jantar de aniversário"></label>
-  <label class="field"><span>Data</span><input type="date" id="dDate" name="date" required value="${esc(d.date||"")}"></label>
+  <label class="field"><span>Data</span>${dateIn({id:"dDate", name:"date", required:true, value:d.date})}</label>
   <div class="field"><span>Tipo</span><div class="seg">${Object.entries(DATE_TYPES).map(([k,l])=>`<label><input type="radio" name="type" value="${k}" ${(d.type||"encontro")===k?"checked":""}><span>${l}</span></label>`).join("")}</div></div>
   <div class="seg"><label><input type="checkbox" name="yearly" id="dYearly" ${d.yearly?"checked":""}><span>Repetir todo ano</span></label></div>`;
 }
@@ -2656,12 +2755,13 @@ function ajustes(){
       <div class="inline"><input type="text" id="joinCode2" name="code" required maxlength="9" autocomplete="off" autocapitalize="characters" placeholder="ABCD-2345" aria-label="Código do casal" style="text-transform:uppercase;letter-spacing:.08em"><button class="btn" type="submit">Entrar</button></div>
     </form>
   </div>` : ""}
+  ${accessSection()}
   <form class="card stack" data-form="settings">
     <label class="field"><span>Nome 1</span><input type="text" id="cfA" name="a" required maxlength="40" value="${esc(nameOf("a"))}"></label>
     <label class="field"><span>Nome 2</span><input type="text" id="cfB" name="b" required maxlength="40" value="${esc(nameOf("b"))}"></label>
-    <label class="field"><span>Juntos desde</span><input type="date" id="cfStart" name="start" required max="${today()}" value="${esc(c.start||"")}"></label>
+    <label class="field"><span>Juntos desde</span>${dateIn({id:"cfStart", name:"start", required:true, max:today(), value:c.start})}</label>
     <div class="field"><span>Família</span><div class="seg">${Object.entries(STAGES).map(([k,v])=>`<label><input type="checkbox" name="st_${k}" ${hasStage(k)?"checked":""}><span>${v}</span></label>`).join("")}</div></div>
-    <label class="field"><span>Data prevista do parto (se estiverem esperando)</span><input type="date" id="cfDue" name="due" value="${esc(c.dueDate||"")}"></label>
+    <label class="field"><span>Data prevista do parto (se estiverem esperando)</span>${dateIn({id:"cfDue", name:"due", value:c.dueDate})}</label>
     <button class="btn block" type="submit">Salvar ajustes</button>
   </form>
   ${planOn() ? `<div class="section"><h3>Plano</h3><section class="card row" style="gap:12px"><div class="grow"><b>${plan.status==="premium" ? "Premium" : plan.status==="trial" ? "Teste grátis" : plan.status==="free" ? "Grátis" : "Casal fundador"}</b><p class="small muted">${plan.status==="premium" ? `Tudo liberado até ${esc(fmtTs(plan.premiumUntil))}.` : plan.status==="trial" ? `Tudo liberado por mais ${pl(daysLeft(plan.trialEnds),"dia","dias")}.` : plan.status==="free" ? "Pergunta do dia, tarefas, listas e datas." : "Tudo liberado, sem prazo."}</p></div>${plan.status==="founder" ? "" : `<button class="btn sm ${plan.status==="free"?"coral":"ghost"}" data-act="go" data-v="assinar">${plan.status==="premium" ? "Renovar" : "Ver planos"}</button>`}</section></div>` : ""}
@@ -2681,6 +2781,35 @@ function ajustes(){
     ${mode!=="demo" ? `<button class="btn danger" data-act="wipeAll">${ic("trash")} Apagar todos os dados de vocês</button>` : ""}
   </section></div>
   ${mode==="local" ? `<div class="section"><h3>Dados</h3><section class="card stack"><p class="small muted">Neste modo tudo fica salvo só neste navegador, sem sincronização entre celulares.</p></section></div>` : ""}`;
+}
+
+/* ----- Campos de data, hora e mês sempre em pt-BR (o campo nativo segue o idioma do aparelho) ----- */
+const _attrs = o => `${o.required?" required":""}${o.label?` aria-label="${esc(o.label)}"`:""}`;
+const dateIn = (o) => `<span class="dwrap"><input type="text" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" maxlength="10" data-kind="date" id="${o.id}" name="${o.name}" value="${esc(toBR(o.value||""))}"${o.min?` data-min="${o.min}"`:""}${o.max?` data-max="${o.max}"`:""}${_attrs(o)}><button type="button" class="dpick" data-act="pickDate" data-for="${o.id}" aria-label="Abrir calendário">${ic("cal")}</button></span>`;
+const timeIn = (o) => `<input type="text" inputmode="numeric" autocomplete="off" placeholder="hh:mm" maxlength="5" data-kind="time" id="${o.id}" name="${o.name}" value="${esc(o.value||"")}"${_attrs(o)}>`;
+const monthIn = (o) => `<input type="text" inputmode="numeric" autocomplete="off" placeholder="mm/aaaa" maxlength="7" data-kind="month" id="${o.id}" name="${o.name}" value="${esc(toMY(o.value||""))}"${_attrs(o)}>`;
+function fieldError(el, msg){ el.setCustomValidity(msg); el.reportValidity(); el.addEventListener("input", () => el.setCustomValidity(""), {once:true}); return false; }
+// Converte os campos especiais do formulário para ISO antes de salvar. Devolve false se algum estiver errado.
+function readKinds(f, fd){
+  for(const el of f.querySelectorAll("input[data-kind]")){
+    const k = el.dataset.kind, raw = el.value.trim();
+    if(!raw){ fd[el.name] = ""; continue; }
+    const v = k==="date" ? parseBR(raw) : k==="time" ? parseHM(raw) : parseMY(raw);
+    if(!v) return fieldError(el, k==="date" ? "Use dia/mês/ano, por exemplo 25/12/2026." : k==="time" ? "Use hora:minuto, por exemplo 21:30." : "Use mês/ano, por exemplo 03/2027.");
+    if(k==="date" && el.dataset.min && v < el.dataset.min) return fieldError(el, `Escolha uma data a partir de ${toBR(el.dataset.min)}.`);
+    if(k==="date" && el.dataset.max && v > el.dataset.max) return fieldError(el, `Escolha uma data até ${toBR(el.dataset.max)}.`);
+    fd[el.name] = v;
+  }
+  return true;
+}
+function pickDate(el){
+  const inp = document.getElementById(el.dataset.for); if(!inp) return;
+  const nat = document.createElement("input"); nat.type = "date"; nat.className = "dnative"; nat.tabIndex = -1; nat.setAttribute("aria-hidden", "true");
+  nat.value = parseBR(inp.value) || ""; if(inp.dataset.min) nat.min = inp.dataset.min; if(inp.dataset.max) nat.max = inp.dataset.max;
+  el.parentNode.appendChild(nat);
+  const done = () => { if(nat.value){ inp.value = toBR(nat.value); inp.setCustomValidity(""); inp.dispatchEvent(new Event("input", {bubbles:true})); } nat.remove(); inp.focus({preventScroll:true}); };
+  nat.addEventListener("change", done, {once:true}); nat.addEventListener("blur", () => setTimeout(() => nat.remove(), 300), {once:true});
+  try{ if(nat.showPicker) nat.showPicker(); else { nat.focus(); nat.click(); } }catch(e){ nat.remove(); inp.focus(); }
 }
 
 /* ===================== Folha (formulários) ===================== */
@@ -2776,7 +2905,7 @@ const ACT = {
   delDate: el => { if(!armed(el)) return; del("dates", el.dataset.id); closeSheet(); toast("Data excluída"); },
 
   planIdea: el => { const idea = IDEAS.find(x=>x[0]===el.dataset.id);
-    openSheet("Planejar", dateForm({title:idea[2], type:"encontro", date:addDays(today(), (6-new Date().getDay()+7)%7 || 7)}), fd => {
+    openSheet("Planejar", dateForm({title:idea[2], type:"encontro", date:addDays(today(), (6-weekdayOf(today())+7)%7 || 7)}), fd => {
       put("dates", uid(), {title:fd.title.trim(), date:fd.date, type:fd.type||"encontro", yearly:!!fd.yearly}); toast("Encontro marcado nas datas de vocês"); }, {submit:"Marcar na agenda"}); },
   saveIdea: el => { const id = el.dataset.id; const cur = (S.meta.ideas||{})[id]; patch("meta","ideas",{[id]:!cur}); },
 
@@ -2799,7 +2928,7 @@ const ACT = {
     const js = Object.entries(S.journal).filter(([,j])=>j.kidId===id).sort((a,b)=>a[1].date<b[1].date?1:-1);
     openSheet(k.name, `<p class="muted">${esc(ageText(k.birth))} · nasceu em ${fmt(k.birth)}</p>
       <div class="field"><span>Novo marco</span><input type="text" id="jText" name="text" required maxlength="200" placeholder="Ex.: Primeira palavra: “água”"></div>
-      <label class="field"><span>Quando</span><input type="date" id="jDate" name="date" required value="${today()}" max="${today()}"></label>`,
+      <label class="field"><span>Quando</span>${dateIn({id:"jDate", name:"date", required:true, value:today(), max:today()})}</label>`,
       fd => { put("journal", uid(), {kidId:id, text:fd.text.trim(), date:fd.date, by:me}); toast("Marco registrado"); },
       {submit:"Registrar marco", extra:`<div class="stack" style="gap:0">${js.map(([jid,j])=>`<div class="hist"><span class="small muted">${fmt(j.date)} · ${esc(ageAt(k.birth,j.date))}</span><span>${esc(j.text)}</span></div>`).join("") || `<p class="small muted">Os marcos registrados aparecem aqui: primeiros passos, palavras, dentes, a primeira vez na escola.</p>`}</div>
         <div class="row" style="gap:8px"><button type="button" class="btn sm ghost" data-act="editKid" data-id="${id}">${ic("pencil")} Editar dados</button></div>`}); },
@@ -2836,7 +2965,7 @@ const ACT = {
   toggleStep: el => { const p = S.plans[el.dataset.id]; if(!p) return; const steps = (p.steps||[]).map((x,i)=> i===Number(el.dataset.i) ? {...x, done:!x.done} : x); put("plans", el.dataset.id, {...p, steps}); },
   newCapsule: () => { const pn = nameOf(other(me)); recadoPhoto = null;
     openSheet("Nova cápsula", `<label class="field"><span>Mensagem</span><textarea id="capText" name="text" required maxlength="2000" rows="5" placeholder="Para ler quando o bebê completar 1 ano…"></textarea></label>
-      <label class="field"><span>Abre em</span><input type="date" id="capDate" name="openAt" required min="${addDays(today(),1)}" value="${addMonths(today(),12)}"></label>
+      <label class="field"><span>Abre em</span>${dateIn({id:"capDate", name:"openAt", required:true, min:addDays(today(),1), value:addMonths(today(),12)})}</label>
       <div class="field"><span>Para</span><div class="seg">${[["ambos","Nós dois"],[other(me),pn]].map(([v,l],i)=>`<label><input type="radio" name="to" value="${v}" ${i===0?"checked":""}><span>${esc(l)}</span></label>`).join("")}</div></div>
       <p class="small muted">Fica trancada no app até a data. Não dá para espiar antes.</p>`,
       fd => put("capsules", uid(), {text:String(fd.text).trim(), openAt:fd.openAt, to:fd.to||"ambos", by:me, seen:{}, at:new Date().toISOString()}), {submit:"Guardar cápsula"}); },
@@ -2894,7 +3023,7 @@ const ACT = {
     const dflt = m===monthOf(today()) ? today() : `${m}-${pad(Math.min(Number(f.dueDay)||1, 28))}`;
     openSheet(`Pagar: ${f.title}`, `<label class="field"><span>Valor pago (R$)</span><input type="text" inputmode="decimal" id="pAmount" name="amount" required value="${f.amount!=null?String(f.amount).replace(".",","):""}"></label>
       <div class="field"><span>Quem pagou</span><div class="seg">${[[me,"Eu"],[other(me),pn]].map(([v,l])=>`<label><input type="radio" name="paidBy" value="${v}" ${v===me?"checked":""}><span>${esc(l)}</span></label>`).join("")}</div></div>
-      <label class="field"><span>Data do pagamento</span><input type="date" id="pDate" name="date" value="${dflt}"></label>`,
+      <label class="field"><span>Data do pagamento</span>${dateIn({id:"pDate", name:"date", value:dflt})}</label>`,
       fd => { const v = parseMoney(fd.amount); if(!(v>0)){ toast("Informe um valor maior que zero."); return; }
         const bid = uid(); put("bills", bid, {title:f.title, amount:Math.round(v*100)/100, paidBy:fd.paidBy, owner:f.owner||"casal", category:f.category||"Contas", date:fd.date||dflt, settled:false, fixedId:id, month:m, at:new Date().toISOString(), by:me});
         patch("fixed", id, {paid:{[m]:bid}}); toast(`${f.title} marcada como paga`); }, {submit:"Marcar como paga"}); },
@@ -2912,29 +3041,46 @@ const ACT = {
   egg: () => { const now = Date.now(); eggN = now - eggT < 1500 ? eggN + 1 : 1; eggT = now; if(eggN >= 5){ eggN = 0; openEgg(); } },
   sfxToggle: () => { lsSet("nd-sfx", sfxOn() ? "0" : "1"); if(sfxOn()) chime("note"); schedule(); },
   loveRecado: () => { const k = "recado_" + other(me), r = S.meta[k]; if(!r || (r.thanks||{})[me]) return; patch("meta", k, {thanks:{[me]:today()}}); burst("hearts", 30); chime("love"); },
-  recWhenPreset: el => { const d = new Date(); if(el.dataset.v === "amanha7"){ d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); } else { d.setHours(22, 0, 0, 0); if(d.getTime() < Date.now() + 60000) d.setDate(d.getDate() + 1); }
-    const i = document.getElementById("recWhen"); if(i){ i.value = localDT(d); toast(`Vai aparecer ${fmtWhen(d.toISOString())}`); } },
+  recWhenPreset: el => { const t = today(); let day = t, hm = "22:00";
+    if(el.dataset.v === "amanha7"){ day = addDays(t, 1); hm = "07:00"; } else if(zonedToUtc(t, hm).getTime() < Date.now() + 60000) day = addDays(t, 1);
+    const di = document.getElementById("recWhenD"), ti = document.getElementById("recWhenT");
+    if(di && ti){ di.value = toBR(day); ti.value = hm; toast(`Vai aparecer ${fmtWhen(zonedToUtc(day, hm).toISOString())}`); } },
   chStart: el => { if(chActive()){ toast("Já tem um desafio rolando."); return; } put("challenges", uid(), {k:el.dataset.k, start:today(), checks:{}, by:me, at:new Date().toISOString()}); burst("confetti", 40); chime("win"); toast("Desafio começou! Bora juntos 💪"); },
   chCheck: el => { const c = S.challenges[el.dataset.id]; if(!c) return; const td = today(), cur = ((c.checks||{})[td]||{})[me];
     patch("challenges", el.dataset.id, {checks:{[td]:{[me]: !cur}}}); if(!cur){ burst("confetti", 30); chime("note"); } },
   chEnd: el => { if(!armed(el)) return; patch("challenges", el.dataset.id, {ended:true}); toast("Desafio encerrado. A medalha fica guardada."); },
   popGo: el => { clearTimeout(popT); popQ = []; document.getElementById("pop").hidden = true; popT = null; view = el.dataset.v || "home"; if(view==="contas") billMonth = null; schedule(); },
   popClose: () => { clearTimeout(popT); showPop(); },
+  pickDate: el => pickDate(el),
+  makeRecovery: el => { if(el.dataset.confirm && !el.dataset.armed){ el.dataset.armed = "1"; el.textContent = "Toque de novo: a folha anterior para de valer"; return; } makeRecovery(); },
+  nudgeLater: () => { lsSet("nd-nudge-rec", today()); schedule(); },
+  saveRecovery: el => { const txt = `Nós Dois: folha de recuperação de ${nameOf(me)}\n\nCódigo: ${el.dataset.t}\n\nComo usar: abra o app, toque em "Perdi o acesso" e digite o código.\nEle vale uma vez. Depois de usar, o app mostra uma folha nova.\nQuem tiver este código entra no espaço de vocês: guarde fora do celular.\n\nCriada em ${fmtNum(Date.now())}.\n`;
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], {type:"text/plain"})); a.download = "nos-dois-recuperacao.txt"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); },
+  emailRemove: () => { if(!cloud) return; api({op:"emailRemove", id:cloud.id, key:cloud.key, slot:me}).then(() => { toast("E-mail de recuperação removido."); loadAccess(); }).catch(e => toast(e.message || "Não deu agora. Tente de novo.")); },
+  rotateAll: el => { if(!el.dataset.armed){ el.dataset.armed = "1"; el.textContent = `Toque de novo: ${nameOf(other(me))} vai precisar do código novo`; return; }
+    if(!cloud) return; el.disabled = true;
+    api({op:"rotate", id:cloud.id, key:cloud.key, slot:me, dev:myDev()}).then(r => { cloud = {...cloud, key:r.key}; lsSet(CLOUD_KEY, JSON.stringify(cloud)); codes = null; access = null;
+      toast(`Pronto. Os outros aparelhos saíram. Mande o código novo para ${nameOf(other(me))} e crie uma folha de recuperação nova.`); loadCodes(); loadAccess(); schedule(); })
+      .catch(e => { el.disabled = false; toast(e.message || "Não deu agora. Tente de novo."); }); },
   pushOn: () => pushEnable(),
   pushOff: () => pushDisable(),
   pushLater: () => { lsSet("nd-push-later", today()); schedule(); },
   copyCode: el => { const c = fmtCode(codes && codes[el.dataset.s]); try{ navigator.clipboard.writeText(c).then(()=>toast(`Código ${c} copiado`)).catch(()=>toast(`Código: ${c}`)); }catch(e){ toast(`Código: ${c}`); } },
   regenCode: el => { if(!el.dataset.armed){ el.dataset.armed = "1"; el.textContent = "Toque de novo: o atual para de valer"; return; } loadCodes(el.dataset.s); },
-  exportData: () => {
-    const data = {app:"Nós Dois", exportadoEm:new Date().toISOString(), observacao:"Itens do cofre continuam cifrados; só abrem com o código do cofre.", dados:S};
+  exportData: async () => {
+    let conta = null;
+    if(mode==="cloud" && cloud){ try{ const r = await api({op:"export", id:cloud.id, key:cloud.key}); conta = {plano:r.plan, aparelhos:r.devices, folhaDeRecuperacao:r.recovery, emailDeRecuperacao:r.email}; }catch(e){ toast("Não deu para incluir o plano e os aparelhos agora. Baixando só o conteúdo."); } }
+    const data = {app:"Nós Dois", exportadoEm:new Date().toISOString(), observacao:"Itens do cofre continuam cifrados; só abrem com o código do cofre. Códigos de entrada, folhas e e-mails de recuperação não vêm no arquivo: o servidor guarda só resumos (hash) deles.", conta, dados:S};
     const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `nos-dois-${today()}.json`;
     document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500);
     toast("Cópia dos dados baixada."); },
   wipeAll: el => { if(!el.dataset.armed){ el.dataset.armed = "1"; el.innerHTML = `${ic("trash")} Toque de novo: apaga tudo, dos dois${planOn() && plan.status==="premium" ? " (e o Premium)" : ""}`; return; }
-    if(mode==="cloud"){ const sp = cloud; codes = null; lsSet(CLOUD_KEY, null); lsSet(CLOUD_CACHE, null); cloud = null; cloudVer = 0; S = blank(); lsSet("nd-me", null); me = null; view = "home";
-      if(sp) api({op:"wipe", id:sp.id, key:sp.key}).then(()=>toast("Todos os dados foram apagados.")).catch(()=>toast("Não deu para apagar no servidor. Tente de novo.")); schedule(); return; }
-    COLS.forEach(c => Object.keys(S[c]).forEach(id => del(c, id))); lsSet("nd-me", null); me = null; view = "home"; toast("Todos os dados foram apagados."); },
+    if(mode==="cloud"){ const sp = cloud; if(!sp) return; el.disabled = true; el.textContent = "Apagando…";
+      // Só limpa o aparelho depois que o servidor confirmar: se falhar, nada some pela metade.
+      api({op:"wipe", id:sp.id, key:sp.key}).then(() => { if(pollT){ clearInterval(pollT); pollT = null; } clearLocalSpace(sp); codes = null; access = null; cloud = null; cloudVer = 0; S = blank(); me = null; view = "home"; toast("Todos os dados foram apagados."); schedule(); })
+        .catch(() => { el.disabled = false; delete el.dataset.armed; el.innerHTML = `${ic("trash")} Apagar todos os dados de vocês`; toast("Não deu para apagar no servidor. Nada foi apagado; tente de novo."); }); return; }
+    COLS.forEach(c => Object.keys(S[c]).forEach(id => del(c, id))); if(mode==="local") clearLocalSpace(null); else lsSet("nd-me", null); me = null; view = "home"; toast("Todos os dados foram apagados."); },
   delKid: el => { if(!armed(el)) return; const id = el.dataset.id; Object.entries(S.journal).filter(([,j])=>j.kidId===id).forEach(([jid])=>del("journal", jid)); del("kids", id); closeSheet(); }
 };
 function ageAt(birth, date){ const {y,m} = ymd(birth, date); if(diff(birth,date)<0) return "antes de nascer"; return y ? `${pl(y,"ano","anos")}${m?` e ${pl(m,"mês","meses")}`:""}` : m ? pl(m,"mês","meses") : pl(diff(birth,date),"dia","dias"); }
@@ -2943,12 +3089,12 @@ function wishForm(w){ const pn = nameOf(other(me));
   <label class="field"><span>O quê</span><input type="text" id="wText" name="text" required maxlength="120" value="${esc(w.text||"")}" placeholder="Ex.: Aula de cerâmica"></label>
   <label class="field"><span>Detalhes (tamanho, cor, onde comprar)</span><input type="text" id="wNote" name="note" maxlength="200" value="${esc(w.note||"")}"></label>`; }
 function kidForm(k){ return `<label class="field"><span>Nome</span><input type="text" id="kName" name="name" required maxlength="40" value="${esc(k.name||"")}"></label>
-  <label class="field"><span>Data de nascimento</span><input type="date" id="kBirth" name="birth" required value="${esc(k.birth||"")}"></label>`; }
+  <label class="field"><span>Data de nascimento</span>${dateIn({id:"kBirth", name:"birth", required:true, value:k.birth})}</label>`; }
 
 const FORMS = {
   recado: (fd, f) => { const text = String(fd.text||"").trim(); if(!text && !recadoPhoto){ toast("Escreva algo ou escolha uma foto."); return; }
-    let showAt = null; if(fd.when){ const d = new Date(fd.when); if(!isNaN(d) && d.getTime() > Date.now() + 60000) showAt = d.toISOString(); }
-    put("meta","recado_"+me,{text, photo:recadoPhoto||null, at:new Date().toISOString(), showAt}); recadoPhoto = null; clearIds.add("recText"); clearIds.add("recWhen"); f.reset();
+    let showAt = null; if(fd.when_d || fd.when_t){ const d = zonedToUtc(fd.when_d || today(), fd.when_t || "09:00"); if(d.getTime() > Date.now() + 60000) showAt = d.toISOString(); else { toast("Esse horário já passou. Escolha um dia e hora no futuro."); return; } }
+    put("meta","recado_"+me,{text, photo:recadoPhoto||null, at:new Date().toISOString(), showAt}); recadoPhoto = null; clearIds.add("recText"); clearIds.add("recWhenD"); clearIds.add("recWhenT"); f.reset();
     toast(showAt ? `Recado agendado: aparece para ${nameOf(other(me))} ${fmtWhen(showAt)} ⏰` : `Recado na tela de ${nameOf(other(me))}`); if(!showAt) burst("hearts", 18); },
   redeem: fd => { redeemCode(fd.code); },
   about: fd => { const o = {}; ABOUT_FIELDS.forEach(([k]) => { const v = String(fd[k]||"").trim(); if(v) o[k] = v; }); put("about", me, {...o, at:new Date().toISOString()}); toast("Salvo"); },
@@ -2956,6 +3102,14 @@ const FORMS = {
     importKey(raw.slice(0,20)).then(key => unseal(key, S.meta.vault.check).then(() => { lsSet(vaultSlot(), b64(raw.slice(0,20))); vaultKey = key; vaultPlain = {}; toast("Cofre aberto neste celular"); schedule(); }))
       .catch(() => toast("Código não confere. Confira com quem ativou o cofre.")); },
   join: (fd, f) => joinWithCode(fd.code, f.querySelector("input") && f.querySelector("input").id),
+  recover: (fd, f) => { const code = String(fd.code||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+    if(code.length !== 20){ toast("O código de recuperação tem 20 letras e números."); return; }
+    api({op:"recover", code}).then(r => enterSpace(r, "recCode").then(() => { toast("Você voltou! A folha usada não vale mais; guarde esta nova."); return makeRecovery(); }))
+      .catch(e => toast(e.message || "Não deu para recuperar. Confira o código.")); },
+  emailLink: (fd, f) => { api({op:"emailLink", email:String(fd.email||"").trim()}).then(() => { clearIds.add("recLinkEmail"); f.reset(); toast("Se esse e-mail estiver cadastrado, o link chega em instantes. Ele vale por 15 minutos."); })
+      .catch(e => toast(e.message || "Não deu para enviar agora. Tente de novo.")); },
+  emailSet: (fd, f) => { if(!cloud) return; api({op:"emailSet", id:cloud.id, key:cloud.key, slot:me, email:String(fd.email||"").trim()}).then(() => { clearIds.add("recEmail"); toast("E-mail de recuperação salvo."); loadAccess(); })
+      .catch(e => toast(e.message || "Não deu para salvar. Tente de novo.")); },
   setup: fd => {
     let sts = Object.keys(STAGES).filter(k=>fd["st_"+k]); if(sts.includes("nao") && sts.length>1) sts = sts.filter(s=>s!=="nao");
     me = "a"; lsSet("nd-me","a");
@@ -2990,10 +3144,11 @@ document.addEventListener("submit", e => {
   const f = e.target; e.preventDefault();
   const fd = {}; new FormData(f).forEach((v,k)=>{ fd[k] = v; });
   f.querySelectorAll("input[type=checkbox]").forEach(cb => { if(cb.name) fd[cb.name] = cb.checked; });
+  if(!readKinds(f, fd)) return;
   if(f.id === "sheetForm"){ const fn = sheetSubmit; closeSheet(); if(fn) fn(fd, f); schedule(); return; }
   const fn = FORMS[f.dataset.form]; if(fn){ fn(fd, f); schedule(); }
 });
-document.addEventListener("input", e => { if(e.target.id === "ans"){ const c = document.getElementById("ansCount"); if(c) c.textContent = `${e.target.value.length}/1000`; } });
+document.addEventListener("input", e => { const k = e.target.dataset && e.target.dataset.kind; if(k && e.inputType !== "deleteContentBackward"){ const el = e.target, m = k==="date" ? maskBR(el.value) : k==="time" ? maskHM(el.value) : maskMY(el.value); if(m !== el.value) el.value = m; } if(e.target.id === "ans"){ const c = document.getElementById("ansCount"); if(c) c.textContent = `${e.target.value.length}/1000`; } });
 document.addEventListener("keydown", e => { if(e.key === "Escape" && !sheetEl.hidden) closeSheet(); });
 
 /* ===================== Demonstração ===================== */

@@ -29,12 +29,13 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <nav><a href="/">← Voltar ao app</a><a href="/termos">Termos de Uso</a></nav>
 <article>
 <h1>Política de Privacidade</h1>
-<p class="muted">Versão 1.0 · vigente desde 21 de outubro de 2026</p>
+<p class="muted">Versão 1.1 · vigente desde 11 de dezembro de 2026</p>
 
 <p>O Nós Dois é um app para casais organizarem a vida a dois: conversas, tarefas, contas e família. Esta política explica, em linguagem simples, quais dados o app guarda, para quê, com quem eles passam e como vocês controlam tudo, conforme a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).</p>
 
 <h2>Quem é o responsável</h2>
-<p>O controlador dos dados é <span class="fill">[nome completo ou razão social do responsável]</span>, <span class="fill">[CPF ou CNPJ]</span>. Para qualquer pedido sobre os seus dados, escreva para <span class="fill">[e-mail de contato]</span>. Respondemos em até 15 dias.</p>
+<p data-legal-ok hidden>O controlador dos dados é <b data-legal="nome"></b>, <span data-legal="documento"></span>. Para qualquer pedido sobre os seus dados, escreva para <a data-legal="email" href="#"></a>. Respondemos em até 15 dias.<span data-legal-opcional="encarregado" hidden> Encarregado pelo tratamento de dados: <span data-legal="encarregado"></span>.</span></p>
+<p data-legal-falta class="muted">Os dados de identificação do responsável pelo Nós Dois estão sendo publicados nesta página. Enquanto isso, vocês já podem baixar ou apagar todos os dados sozinhos, em Ajustes › Privacidade, dentro do app.</p>
 
 <h2>Quais dados guardamos</h2>
 <ul>
@@ -45,7 +46,12 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <li><b>Dados técnicos:</b> o endereço IP de cada pedido, usado só para limitar tentativas e evitar abuso, apagado automaticamente em até 1 hora. Se vocês ativarem os avisos, o endereço de notificação do navegador.</li>
 <li><b>Assinatura:</b> o plano do casal (teste, grátis ou Premium) e a data de validade. O pagamento por Pix acontece fora do app, e o comprovante enviado pelo WhatsApp fica só na conversa com o responsável.</li>
 </ul>
-<p>Não pedimos e-mail, telefone nem documento para usar o app. Não usamos anúncios, rastreadores ou ferramentas de análise de comportamento.</p>
+<p>Não pedimos e-mail, telefone nem documento para usar o app.</p>
+<ul>
+<li><b>Recuperação de acesso (opcional):</b> se vocês criarem uma folha de recuperação, o servidor guarda só um resumo criptográfico (hash) do código, nunca o código. Se a recuperação por e-mail estiver disponível e vocês cadastrarem um e-mail, guardamos só o hash do endereço; o endereço só é usado no momento em que vocês pedem o link, que vale uma vez e por 15 minutos.</li>
+<li><b>Aparelhos conectados:</b> um identificador aleatório de cada aparelho, o tipo de aparelho e navegador (por exemplo, "Android · Chrome") e a data do último acesso, para vocês verem e desconectarem aparelhos em Ajustes.</li>
+</ul>
+<p> Não usamos anúncios, rastreadores ou ferramentas de análise de comportamento.</p>
 
 <h2>Para que usamos</h2>
 <ul>
@@ -59,25 +65,32 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 
 <h2>Com quem os dados passam</h2>
 <ul>
-<li><b>Hospedagem:</b> Vercel Inc. (site e servidor) e o banco de dados Redis contratado pela integração da Vercel. Os servidores podem ficar fora do Brasil, com as garantias do art. 33 da LGPD.</li>
+<li><b>Hospedagem:</b> Vercel Inc. (site e servidor) e o banco de dados Redis contratado pela integração da Vercel. Os servidores podem ficar fora do Brasil. Essa <b>transferência internacional</b> é feita para executar o serviço que vocês pediram, com provedores que adotam cláusulas contratuais e medidas de segurança compatíveis com a LGPD (art. 33).</li>
 <li><b>Avisos:</b> se vocês ativarem, o aviso viaja cifrado pelo serviço de notificações do seu navegador (Google, Apple ou Mozilla), que não consegue ler o conteúdo.</li>
 <li><b>Fontes:</b> o app carrega as fontes de letra do Google Fonts, que recebe o endereço IP do aparelho.</li>
+<li data-legal-opcional="provedorEmail" hidden><b>E-mail de recuperação:</b> quando vocês pedem um link de recuperação, o e-mail é enviado pelo serviço <span data-legal="provedorEmail"></span>.</li>
 </ul>
 
 <h2>Quem vê o quê</h2>
 <p>Só quem tem um código de entrada do espaço de vocês consegue abrir os dados. Cada um tem o próprio código, e dá para gerar outro em Ajustes se um código vazar. A resposta da pergunta do dia fica escondida até a outra pessoa responder; isso é uma regra da tela, e não criptografia.</p>
 
 <h2>Por quanto tempo guardamos</h2>
-<p>Enquanto o espaço existir. Ao tocar em <b>Ajustes › Apagar todos os dados de vocês</b>, o espaço, os códigos, os avisos e o plano são apagados do servidor na hora, para os dois, sem como desfazer.</p>
+<ul>
+<li><b>Conteúdo do espaço:</b> enquanto o espaço existir. Não apagamos espaços por inatividade.</li>
+<li><b>Endereço IP:</b> só nos contadores de limite de tentativas, apagados sozinhos em até 1 hora.</li>
+<li><b>Links de recuperação por e-mail:</b> 15 minutos ou até o primeiro uso.</li>
+<li><b>Registro de ativações do Premium:</b> o código usado e a data ficam guardados para comprovar a compra, sem o conteúdo do espaço.</li>
+</ul>
+<p>Ao tocar em <b>Ajustes › Apagar todos os dados de vocês</b>, o servidor apaga na hora, para os dois e sem como desfazer: todo o conteúdo, os códigos de entrada, as folhas e e-mails de recuperação, a lista de aparelhos, as inscrições de avisos e o plano. O app só confirma depois que o servidor responde. No aparelho, o app apaga a cópia local e a chave do cofre.</p>
 
 <h2>Os seus direitos</h2>
 <p>Pela LGPD, você pode pedir a confirmação e o acesso aos dados, a correção, a portabilidade, a eliminação, informações sobre compartilhamento e a revogação do consentimento. No app:</p>
 <ul>
-<li><b>Acesso e portabilidade:</b> Ajustes › <b>Baixar uma cópia dos dados</b> (arquivo JSON).</li>
+<li><b>Acesso e portabilidade:</b> Ajustes › <b>Baixar uma cópia dos dados</b>: um arquivo JSON com todo o conteúdo do espaço, o plano e a lista de aparelhos. Os itens do cofre vêm cifrados, porque o servidor não tem a chave.</li>
 <li><b>Correção:</b> editem qualquer item direto no app.</li>
 <li><b>Eliminação e revogação:</b> Ajustes › <b>Apagar todos os dados de vocês</b>; avisos podem ser desligados em Ajustes › Avisos.</li>
 </ul>
-<p>Para qualquer outro pedido, ou para reclamar, escreva para <span class="fill">[e-mail de contato]</span>. Você também pode procurar a Autoridade Nacional de Proteção de Dados (ANPD).</p>
+<p>Para qualquer outro pedido, ou para reclamar, escreva para <span data-legal-ok><a data-legal="email" href="#"></a></span><span data-legal-falta>pelo próprio app (Ajustes › Privacidade)</span>. Você também pode procurar a Autoridade Nacional de Proteção de Dados (ANPD).</p>
 
 <h2>Crianças</h2>
 <p>O app é para adultos. Dados de filhos são registrados pelos próprios pais ou responsáveis, no interesse da criança, e ficam só no espaço do casal.</p>
@@ -89,5 +102,15 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <p>Se esta política mudar de forma importante, avisaremos dentro do app antes de a mudança valer.</p>
 </article>
 </main>
+<script src="/legal.js"></script>
+<script>
+// Preenche os dados do responsável a partir de /legal.js. Sem eles, mostra o aviso neutro (nunca colchetes).
+(function(){ var L = window.ND_LEGAL || {completo:false};
+  document.querySelectorAll("[data-legal]").forEach(function(el){ var v = L[el.getAttribute("data-legal")]; if(v){ el.textContent = v; if(el.tagName === "A") el.href = "mailto:" + v; } });
+  document.querySelectorAll("[data-legal-ok]").forEach(function(el){ el.hidden = !L.completo; });
+  document.querySelectorAll("[data-legal-falta]").forEach(function(el){ el.hidden = !!L.completo; });
+  document.querySelectorAll("[data-legal-opcional]").forEach(function(el){ el.hidden = !L[el.getAttribute("data-legal-opcional")]; });
+})();
+</script>
 </body>
 </html>

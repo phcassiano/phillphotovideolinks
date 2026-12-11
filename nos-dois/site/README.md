@@ -33,9 +33,30 @@ Variáveis de ambiente no Vercel (Settings › Environment Variables):
 | `NOS_DOIS_PIX` | Sua chave Pix, mostrada com botão de copiar. |
 
 ## Privacidade e termos
-- `/privacidade` e `/termos` são páginas estáticas (`privacidade.html`, `termos.html`). Antes de divulgar, troque os trechos marcados em destaque (nome ou razão social, CPF/CNPJ e e-mail de contato).
+- `/privacidade` e `/termos` leem os dados do responsável de **um único arquivo: `legal.js`** (nome ou razão social, CPF/CNPJ e e-mail). Preencha e publique.
+- Enquanto estiver vazio, as páginas mostram um aviso neutro (sem colchetes e sem dados inventados), o painel `/admin` mostra um alerta e o servidor registra `legal_incompleto` no log de produção. `npm run check:prod` (em `nos-dois/`) falha listando o que falta.
 - Quem cria o espaço precisa marcar o aceite da política e dos termos (inclui dados de gestação e dos filhos). Quem entra por código vê o aviso no mesmo cartão.
-- Em **Ajustes → Privacidade**: baixar uma cópia dos dados (JSON) e apagar tudo.
+- Em **Ajustes → Privacidade**: baixar uma cópia dos dados (JSON, com plano e aparelhos) e apagar tudo. O app só limpa o aparelho depois que o servidor confirma a exclusão.
+
+## Acesso e recuperação
+- O acesso é pelo código de entrada de 8 letras e números. O onboarding avisa que perder o código e o celular pode bloquear o acesso.
+- **Folha de recuperação** (Ajustes → Acesso e segurança, e lembrete no início): código de 20 letras e números, mostrado uma vez, de uso único. Em "Perdi o acesso", na tela de entrada, ele devolve o acesso e o app já mostra uma folha nova.
+- **Aparelhos conectados**: lista com tipo de aparelho e último acesso. "Desconectar todos os outros aparelhos" troca a chave do espaço e os dois códigos.
+- **E-mail de recuperação (opcional, desligado por padrão)**: link mágico de uso único, válido por 15 minutos. Liga sozinho quando as três variáveis abaixo existem no Vercel. O servidor guarda só o hash do e-mail.
+
+| Nome | Para quê |
+|---|---|
+| `RESEND_API_KEY` | Chave da conta no Resend (envio do e-mail). |
+| `NOS_DOIS_EMAIL_FROM` | Remetente verificado, ex.: `Nós Dois <oi@seudominio.com>`. |
+| `NOS_DOIS_SECRET` | Texto aleatório com 32+ caracteres. Cifra a chave do espaço para o link de e-mail. Se trocar, os e-mails cadastrados param de funcionar. |
+
+## Segurança no servidor
+- Códigos de entrada guardados como índice scrypt + chave cifrada com o próprio código (AES-256-GCM); a chave do espaço só como hash SHA-256. Códigos antigos (texto puro) são convertidos no primeiro uso, sem mudar o código.
+- Limites: 30 códigos errados por IP por hora, 10 tentativas de recuperação por IP por hora, teto global de 3.000 erros por hora, 5 pedidos de link por IP e 3 por e-mail por hora.
+- Dados gravados passam por limpeza de chaves perigosas (`__proto__`, `constructor`, `prototype`) e limite de profundidade.
+
+## Testes
+Em `nos-dois/`: `npm test` (datas em três fusos, servidor com Redis em memória) e `npm run check` (cópia do index.html, textos provisórios, sintaxe, dados legais). Não há dependências para instalar.
 
 ## Limites atuais
 - Sem login por conta: o acesso é pelos códigos de entrada.

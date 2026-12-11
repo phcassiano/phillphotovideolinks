@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/legal.js",
+      "destination": "/site/legal.js"
+    },
+    {
       "source": "/manifest.webmanifest",
       "destination": "/site/manifest.webmanifest"
     },

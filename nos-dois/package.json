@@ -1,0 +1,11 @@
+{
+  "name": "nos-dois",
+  "private": true,
+  "description": "Nós Dois: app para casais (site estático + função /api/space no Vercel). Sem dependências.",
+  "scripts": {
+    "test": "TZ=America/Sao_Paulo node --test tests/*.test.js && TZ=Asia/Tokyo node --test tests/datas.test.js && TZ=America/Los_Angeles node --test tests/datas.test.js",
+    "check": "node scripts/check.js",
+    "check:prod": "node scripts/check.js --prod"
+  },
+  "engines": { "node": ">=18" }
+}
