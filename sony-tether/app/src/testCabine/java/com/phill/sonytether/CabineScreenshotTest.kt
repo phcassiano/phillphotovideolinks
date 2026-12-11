@@ -105,4 +105,38 @@ class CabineScreenshotTest {
         root.draw(Canvas(bitmap))
         File(dir, "cabine-4-vertical.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    /** Apagar: pergunta antes e, confirmado, a tela volta a esperar a próxima foto. */
+    @Test
+    fun deletePhoto() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF4F7AE0.toInt()) }
+        val data = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 3, "Cabine_003.jpg"), data, null)
+        Thread.sleep(3000)
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        looper.idleFor(java.time.Duration.ofMillis(800))
+        val root = activity.window.decorView
+        val trash = root.findViewWithContentDescription("Apagar")
+        org.junit.Assert.assertNotNull(trash)
+        trash!!.performClick()
+        looper.idle()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        looper.idle()
+        val current = CabineActivity::class.java.getDeclaredField("current").apply { isAccessible = true }
+        org.junit.Assert.assertNull(current.get(activity))
+        // O par RAW que chegar depois não reaparece na tela.
+        activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 3, "Cabine_003.ARW"), data, null)
+        org.junit.Assert.assertNull(current.get(activity))
+    }
+
+    private fun View.findViewWithContentDescription(text: String): View? {
+        if (contentDescription == text) return this
+        if (this is android.view.ViewGroup) for (i in 0 until childCount) getChildAt(i).findViewWithContentDescription(text)?.let { return it }
+        return null
+    }
 }

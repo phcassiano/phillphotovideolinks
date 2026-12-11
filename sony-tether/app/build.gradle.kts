@@ -13,8 +13,8 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 32
-        versionName = "0.9.19-beta"
+        versionCode = 33
+        versionName = "0.9.20-beta"
     }
 
     // A chave de assinatura fica FORA do repositório (quem tem a chave consegue publicar

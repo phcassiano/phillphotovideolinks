@@ -63,6 +63,12 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
         /** Modo "todos os filtros": a versão salva de cada filtro. */
         val allSaved = HashMap<String, Uri>()
+
+        /** Outros arquivos desta foto: o RAW (no RAW+JPEG) e a página montada para imprimir. */
+        val extras = ArrayList<Uri>()
+
+        /** Apagada: o que ainda estiver sendo salvo dela é apagado assim que termina. */
+        @Volatile var deleted = false
     }
 
     private lateinit var usb: UsbManager
@@ -102,6 +108,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private var askedPermissionFor: String? = null
     private var current: Shot? = null
     private var savedCount = 0
+    private var deletedNumber = -1
 
     private lateinit var photo: ImageView
     private lateinit var flash: View
@@ -267,7 +274,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), 0, dp(18), 0)
-            addView(ui.primary(null, "Salvar ✓") { saveCurrent(announce = true) }, LinearLayout.LayoutParams(dp(190), dp(48)))
+            addView(ui.primary(null, "Salvar ✓") { saveCurrent(announce = true) }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)))
             addView(LinearLayout(this@CabineActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(ui.row(R.drawable.ic_share, "Enviar", chevron = false) { shareCurrent() }, LinearLayout.LayoutParams(0, dp(48), 1f))
@@ -275,7 +282,11 @@ class CabineActivity : Activity(), CameraSession.Listener {
                     contentDescription = "Imprimir"
                     setPadding(dp(14), 0, 0, 0)
                 }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
-            }, LinearLayout.LayoutParams(dp(190), dp(48)).apply { topMargin = dp(10) })
+                addView(ui.row(R.drawable.ic_delete_outline, "", chevron = false) { confirmDelete() }.apply {
+                    contentDescription = "Apagar"
+                    setPadding(dp(14), 0, 0, 0)
+                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
+            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)).apply { topMargin = dp(10) })
         }
         bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -335,6 +346,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             if (!allFilters && (previous.saved == null || previous.savedFilter != previous.filter.id)) save(previous, announce = false)
         }
         if (allFilters) saveAllFilters(shot)
+        if (shot.number != deletedNumber) deletedNumber = -1
         current = shot
         empty.visibility = View.GONE
         bottomBar.visibility = View.VISIBLE
@@ -406,6 +418,10 @@ class CabineActivity : Activity(), CameraSession.Listener {
             val uri = out?.let { PhotoStore.saveJpeg(this, session.folder, name, it) }
             out?.recycle()
             main.post {
+                if (shot.deleted) {
+                    uri?.let { discard(listOf(it)) }
+                    return@post
+                }
                 if (uri != null) {
                     if (shot.saved == null) savedCount++
                     shot.saved = uri
@@ -432,13 +448,14 @@ class CabineActivity : Activity(), CameraSession.Listener {
             try {
                 val full = PhotoStore.decodePreview(shot.data, EXPORT_PX) ?: return@execute
                 for (f in CabineFilters.ALL) {
+                    if (shot.deleted) break
                     val look = CabineFilters.look(f) ?: continue
                     val out = look.apply(full.copy(Bitmap.Config.ARGB_8888, true))
                     val uri = PhotoStore.saveJpeg(this, "${session.folder}/Filtros/${folderName(f)}", "${shot.name.substringBeforeLast('.')}.jpg", out)
                     out.recycle()
                     if (uri != null) {
                         done++
-                        main.post { shot.allSaved[f.id] = uri }
+                        main.post { if (shot.deleted) discard(listOf(uri)) else shot.allSaved[f.id] = uri }
                     }
                 }
                 full.recycle()
@@ -447,6 +464,10 @@ class CabineActivity : Activity(), CameraSession.Listener {
             } finally {
                 main.post {
                     exporting--
+                    if (shot.deleted) {
+                        updateCounter()
+                        return@post
+                    }
                     if (done > 0 && shot.saved == null) {
                         savedCount++
                         shot.saved = shot.allSaved[shot.filter.id]
@@ -489,11 +510,60 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 val composed = PrintLayout.compose(bitmap, frame)
                 val page = PhotoStore.saveJpeg(this, "${session.folder}/Impressas", "${shot.name.substringBeforeLast('.')}_impressao.jpg", composed)
                 main.post {
+                    if (page != null && shot.deleted) {
+                        discard(listOf(page))
+                        return@post
+                    }
+                    page?.let { shot.extras += it }
                     page?.let { runCatching { PhotoPrinting.print(this, "Revela Cabine", listOf(it)) } }
                         ?: Toast.makeText(this, "Não consegui montar a impressão.", Toast.LENGTH_LONG).show()
                 }
             }
         }
+    }
+
+    /** Pergunta antes: a cabine fica com o convidado, e apagar não tem volta. */
+    private fun confirmDelete() {
+        val shot = current ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Apagar esta foto?")
+            .setMessage("Some da tela e do tablet: o original e as versões com filtro. A cópia no cartão da câmera continua lá.")
+            .setPositiveButton("Apagar") { _, _ -> delete(shot) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun delete(shot: Shot) {
+        shot.deleted = true
+        deletedNumber = shot.number
+        if (shot.saved != null) savedCount = maxOf(0, savedCount - 1)
+        val files = (listOfNotNull(shot.original, shot.saved) + shot.allSaved.values + shot.extras).distinct()
+        if (current === shot) {
+            current = null
+            renders.incrementAndGet()
+            photo.setImageDrawable(null)
+            for ((_, card) in cards) (card.getChildAt(0) as ImageView).setImageDrawable(null)
+            bottomBar.visibility = View.GONE
+            empty.visibility = View.VISIBLE
+            highlight()
+        }
+        updateCounter()
+        // Na fila de quem salva: o que já estava sendo gravado termina antes (e se apaga sozinho, pelo "deleted").
+        worker.execute {
+            val failed = files.count { !PhotoStore.delete(this, it) }
+            main.post {
+                Toast.makeText(
+                    this,
+                    if (failed == 0) "Foto apagada." else "Foto apagada da tela, mas $failed arquivo(s) não saíram. Apague pela Galeria.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    /** Apaga arquivos que terminaram de salvar depois que a foto já tinha sido apagada. */
+    private fun discard(files: List<Uri>) {
+        worker.execute { files.forEach { PhotoStore.delete(this, it) } }
     }
 
     // ---- Ajustes ----
@@ -700,7 +770,15 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
     override fun onShot(target: ShotTarget, data: ByteArray, original: Uri?) {
         // RAW sozinho não serve para a cabine (a prévia é pequena); RAW+JPEG usa o JPEG.
-        if (PhotoStore.isRaw(target.name) && current?.number == target.number) return
+        // O par (RAW ou JPEG) de uma foto que acabou de ser apagada também vai embora.
+        if (target.number == deletedNumber) {
+            original?.let { discard(listOf(it)) }
+            return
+        }
+        if (PhotoStore.isRaw(target.name) && current?.number == target.number) {
+            current?.let { shot -> original?.let { if (shot.deleted) discard(listOf(it)) else shot.extras += it } }
+            return
+        }
         if (current?.number == target.number && !PhotoStore.isRaw(target.name)) {
             current = null
         }
@@ -725,5 +803,6 @@ class CabineActivity : Activity(), CameraSession.Listener {
         const val PREVIEW_PX = 1600
         const val THUMB_PX = 320
         const val EXPORT_PX = 4096
+        const val ACTIONS_DP = 230
     }
 }
