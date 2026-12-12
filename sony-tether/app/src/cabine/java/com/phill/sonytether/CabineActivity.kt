@@ -916,7 +916,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         const val ACTION_USB_PERMISSION = "com.phill.sonytether.cabine.USB_PERMISSION"
         const val REQUEST_ART = 7
         const val RETRY_MS = 2500L
-        const val PREVIEW_PX = 1600
+        const val PREVIEW_PX = 2560
         const val THUMB_PX = 320
         const val EXPORT_PX = 4096
         const val ACTIONS_DP = 230

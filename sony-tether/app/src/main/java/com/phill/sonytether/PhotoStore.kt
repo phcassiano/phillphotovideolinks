@@ -92,16 +92,25 @@ object PhotoStore {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, offset, length, bounds)
         if (bounds.outWidth <= 0) return null
-        // Reduz já na leitura até caber em maxPx: uma foto de 42 MP inteira não cabe na memória do app.
+        // Reduz já na leitura (uma foto de 42 MP inteira não cabe na memória do app), mas nunca
+        // abaixo de maxPx: o redutor do Android só divide por 2, 4, 8… e ler menor que a tela deixa a
+        // foto borrada. Lê um pouco maior e reduz até maxPx com qualidade.
+        val longest = max(bounds.outWidth, bounds.outHeight)
+        val limit = if (maxPx >= MAX_DECODE_PX) maxPx else minOf(maxPx * 2, MAX_DECODE_PX)
         var sample = 1
-        while (max(bounds.outWidth, bounds.outHeight) / sample > maxPx) sample *= 2
+        while (longest / sample > limit) sample *= 2
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inMutable = true
         }
         val bitmap = BitmapFactory.decodeByteArray(data, offset, length, options) ?: return null
-        return rotate(bitmap, orientation(data))
+        val rotated = rotate(bitmap, orientation(data))
+        if (max(rotated.width, rotated.height) <= maxPx) return rotated
+        return scaled(rotated, maxPx).also { if (it !== rotated) rotated.recycle() }
     }
+
+    /** Maior lado lido de uma vez para telas e miniaturas (acima disso, só a exportação). */
+    private const val MAX_DECODE_PX = 4096
 
     /** Tamanho da foto inteira, já de pé. */
     fun sourceSize(data: ByteArray): Pair<Int, Int> {
@@ -168,7 +177,17 @@ object PhotoStore {
         if (longest <= maxPx) return bitmap.copy(Bitmap.Config.ARGB_8888, true)
         val w = max(1, bitmap.width * maxPx / longest)
         val h = max(1, bitmap.height * maxPx / longest)
-        return Bitmap.createScaledBitmap(bitmap, w, h, true)
+        // Reduções grandes de uma vez serrilham (o filtro só olha 4 pixels): divide por 2 até chegar perto.
+        var src = bitmap
+        while (src.width / 2 >= w && src.height / 2 >= h) {
+            val half = Bitmap.createScaledBitmap(src, src.width / 2, src.height / 2, true)
+            if (src !== bitmap) src.recycle()
+            src = half
+        }
+        if (src.width == w && src.height == h) return if (src === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, true) else src
+        val out = Bitmap.createScaledBitmap(src, w, h, true)
+        if (src !== bitmap && out !== src) src.recycle()
+        return out
     }
 
     private fun previewRegion(data: ByteArray): Pair<Int, Int>? {

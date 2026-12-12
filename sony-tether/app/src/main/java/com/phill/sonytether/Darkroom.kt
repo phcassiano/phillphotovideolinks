@@ -46,7 +46,8 @@ object Darkroom {
      * A leitura reduz pela metade até caber, então 42 MP (7952 px) viram 3976 px.
      */
     const val EXPORT_PX = 4096
-    const val DISPLAY_PX = 2048
+    /** Tela cheia de um tablet 2560×1600 sem esticar a foto. */
+    const val DISPLAY_PX = 2560
     const val THUMB_PX = 240
 
     /**
