@@ -55,6 +55,7 @@ button.sm{min-height:34px;padding:6px 12px;font-size:13px}
       <div id="fresh"></div>
     </form>
     <section class="card">
+      <p id="legalWarn" class="err small" hidden style="padding:10px 12px;border-radius:10px;background:#FCE5D8;color:#9A3A1F;font-weight:600"></p>
       <div class="row" style="justify-content:space-between"><b style="flex:none">Últimos códigos</b><span class="muted small" id="stats" style="flex:none"></span></div>
       <div id="list"></div>
     </section>
@@ -78,6 +79,8 @@ function copy(t, btn) { navigator.clipboard.writeText(t).then(() => { const o = 
 async function load() {
   const j = await call({ action: "list" });
   $("stats").textContent = `${j.created} espaços criados no teste`;
+  const lg = j.legal || {}; const box = $("legalWarn");
+  if (box) { box.hidden = !!lg.completo; box.textContent = lg.completo ? "" : `Atenção: faltam dados do responsável nas páginas de Privacidade e Termos (${(lg.faltando || []).join(", ")}). Preencha nos-dois/site/legal.js e publique de novo.`; }
   $("list").innerHTML = j.codes.length ? j.codes.map(c => `<div class="item"><div><div class="code">${esc(fmt(c.code))}</div><div class="muted small">${c.months === 12 ? "Anual" : "Mensal"}${c.note ? " · " + esc(c.note) : ""} · ${esc(when(c.createdAt))}</div></div>
     ${c.usedAt ? `<span class="tag used">Usado ${esc(when(c.usedAt))}</span>` : `<button class="ghost sm" data-copy="${esc(msgFor(c.code, c.months))}">Copiar mensagem</button>`}</div>`).join("") : `<p class="muted small">Nenhum código ainda.</p>`;
 }

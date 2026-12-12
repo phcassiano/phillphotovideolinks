@@ -28,9 +28,9 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <nav><a href="/">← Voltar ao app</a><a href="/privacidade">Política de Privacidade</a></nav>
 <article>
 <h1>Termos de Uso</h1>
-<p class="muted">Versão 1.0 · vigente desde 21 de outubro de 2026</p>
+<p class="muted">Versão 1.1 · vigente desde 11 de dezembro de 2026</p>
 
-<p>Estes termos valem entre você e <span class="fill">[nome completo ou razão social do responsável]</span>, <span class="fill">[CPF ou CNPJ]</span>, responsável pelo Nós Dois. Ao criar um espaço ou entrar com um código, você concorda com eles e com a <a href="/privacidade">Política de Privacidade</a>.</p>
+<p>Estes termos valem entre você e <span data-legal-ok hidden><b data-legal="nome"></b>, <span data-legal="documento"></span>,</span><span data-legal-falta>o</span> responsável pelo Nós Dois. Ao criar um espaço ou entrar com um código, você concorda com eles e com a <a href="/privacidade">Política de Privacidade</a>.</p>
 
 <h2>1. O serviço</h2>
 <p>O Nós Dois é um app para casais com pergunta do dia, tarefas, listas, datas, contas da casa, área de família e outras funções. O app é oferecido "como está" e pode ganhar, mudar ou perder funções com o tempo; mudanças importantes serão avisadas no app.</p>
@@ -39,6 +39,7 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <ul>
 <li>Cada espaço tem dois lugares, um para cada pessoa, e cada uma entra com o próprio código de 8 letras e números.</li>
 <li>Os códigos funcionam como senha. Mande só para quem divide a vida com você. Se um código vazar, gere outro em Ajustes.</li>
+<li>Não existe login por e-mail obrigatório. Se vocês perderem os códigos e todos os aparelhos, só conseguem voltar com uma folha de recuperação ou um e-mail de recuperação criados antes, em Ajustes. Sem eles, o acesso pode ser perdido.</li>
 <li>As duas pessoas do espaço podem ver e editar o que está nele, e qualquer uma delas pode apagar tudo.</li>
 <li>Você precisa ter 18 anos ou mais para usar o app.</li>
 </ul>
@@ -50,7 +51,7 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <li><b>Premium:</b> custa R$ 9,90 por mês ou R$ 69,90 por ano, por casal. Uma assinatura vale para as duas pessoas do espaço.</li>
 <li><b>Pagamento:</b> por enquanto, por Pix. Depois de confirmado, você recebe um código de ativação pelo WhatsApp. Cada código vale uma vez, para um espaço, e o tempo de vários códigos se soma.</li>
 <li><b>Sem renovação automática:</b> quando o Premium vence, o espaço volta ao plano grátis, até que um novo código seja ativado.</li>
-<li><b>Arrependimento:</b> você pode desistir da compra em até 7 dias após o pagamento e receber o valor de volta (art. 49 do Código de Defesa do Consumidor). Escreva para <span class="fill">[e-mail de contato]</span>.</li>
+<li><b>Arrependimento:</b> você pode desistir da compra em até 7 dias após o pagamento e receber o valor de volta (art. 49 do Código de Defesa do Consumidor). Escreva para <span data-legal-ok><a data-legal="email" href="#"></a></span><span data-legal-falta>pelo próprio app (Ajustes › Privacidade)</span>.</li>
 </ul>
 
 <h2>4. O que você pode e não pode fazer</h2>
@@ -73,8 +74,19 @@ nav{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 16px;font-size:15px}
 <p>Estes termos seguem a lei brasileira. Qualquer disputa pode ser levada ao foro do domicílio do consumidor.</p>
 
 <h2>Contato</h2>
-<p><span class="fill">[e-mail de contato]</span></p>
+<p data-legal-ok hidden><a data-legal="email" href="#"></a></p>
+<p data-legal-falta class="muted">O e-mail de contato do responsável está sendo publicado nesta página.</p>
 </article>
 </main>
+<script src="/legal.js"></script>
+<script>
+// Preenche os dados do responsável a partir de /legal.js. Sem eles, mostra o aviso neutro (nunca colchetes).
+(function(){ var L = window.ND_LEGAL || {completo:false};
+  document.querySelectorAll("[data-legal]").forEach(function(el){ var v = L[el.getAttribute("data-legal")]; if(v){ el.textContent = v; if(el.tagName === "A") el.href = "mailto:" + v; } });
+  document.querySelectorAll("[data-legal-ok]").forEach(function(el){ el.hidden = !L.completo; });
+  document.querySelectorAll("[data-legal-falta]").forEach(function(el){ el.hidden = !!L.completo; });
+  document.querySelectorAll("[data-legal-opcional]").forEach(function(el){ el.hidden = !L[el.getAttribute("data-legal-opcional")]; });
+})();
+</script>
 </body>
 </html>

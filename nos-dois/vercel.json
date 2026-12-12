@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/legal.js",
+      "destination": "/site/legal.js"
+    },
+    {
+      "source": "/extra.js",
+      "destination": "/site/extra.js"
+    },
+    {
       "source": "/manifest.webmanifest",
       "destination": "/site/manifest.webmanifest"
     },
@@ -44,6 +52,15 @@
         {
           "key": "X-Frame-Options",
           "value": "DENY"
+        }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
         }
       ]
     }
