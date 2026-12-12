@@ -22,7 +22,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -40,8 +42,10 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 
 /**
  * Revela Cabine: a foto aparece grande assim que é tirada e o convidado escolhe o filtro na
@@ -51,10 +55,12 @@ import java.util.concurrent.atomic.AtomicInteger
 class CabineActivity : Activity(), CameraSession.Listener {
 
     /** A foto da tela: o original, a prévia, as miniaturas de cada filtro e o que já foi salvo. */
-    private class Shot(val number: Int, val name: String, val original: Uri?, val data: ByteArray) {
-        var preview: Bitmap? = null
-        val thumbs = HashMap<String, Bitmap>()
-        val rendered = HashMap<String, Bitmap>()
+    private class Shot(val number: Int, val name: String, val original: Uri?, data: ByteArray) {
+        /** Os bytes da câmera; ao passar para outra foto saem da memória (relidos do original salvo). */
+        @Volatile var data: ByteArray? = data
+        @Volatile var preview: Bitmap? = null
+        val thumbs = ConcurrentHashMap<String, Bitmap>()
+        val rendered = ConcurrentHashMap<String, Bitmap>()
         var filter: CabineFilters.Filter = CabineFilters.ALL[0]
 
         /** Arquivo salvo com o filtro (e qual filtro era), para não salvar duas vezes igual. */
@@ -77,6 +83,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private val ui by lazy { Ui(this) }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+
+    /** Prévia e filtros da foto da tela: fila separada, para passar as fotos sem esperar o que está salvando. */
+    private val viewer = Executors.newSingleThreadExecutor()
 
     /** Salvar nos 5 filtros roda numa fila própria, para não atrasar o que o convidado vê. */
     private val exporter = Executors.newSingleThreadExecutor()
@@ -106,7 +115,12 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private lateinit var session: ShootSession
     private var camera: CameraSession? = null
     private var askedPermissionFor: String? = null
-    private var current: Shot? = null
+    @Volatile private var current: Shot? = null
+
+    /** Todas as fotos desta sessão da cabine, da primeira à última, para passar entre elas. */
+    private val history = ArrayList<Shot>()
+    private lateinit var prevArrow: ImageView
+    private lateinit var nextArrow: ImageView
     private var savedCount = 0
     private var deletedNumber = -1
 
@@ -180,6 +194,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         main.removeCallbacks(reconnect)
         camera?.shutdown()
         worker.shutdown()
+        viewer.shutdown()
         exporter.shutdown()
         super.onDestroy()
     }
@@ -199,6 +214,29 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
     private fun buildUi() {
         photo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        // Arrastar para o lado passa as fotos (para a esquerda: a seguinte).
+        val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                val dx = e2.x - (e1?.x ?: e2.x)
+                if (abs(dx) < dp(60) || abs(vx) < abs(vy)) return false
+                step(if (dx < 0) 1 else -1)
+                return true
+            }
+        })
+        photo.setOnTouchListener { _, e -> swipe.onTouchEvent(e) }
+        fun arrow(direction: Int) = ImageView(this).apply {
+            setImageResource(R.drawable.ic_chevron_right)
+            if (direction < 0) rotation = 180f
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
+            background = ui.rounded(0x66000000, 32)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            contentDescription = if (direction < 0) "Foto anterior" else "Próxima foto"
+            visibility = View.GONE
+            setOnClickListener { step(direction) }
+        }
+        prevArrow = arrow(-1)
+        nextArrow = arrow(1)
         flash = View(this).apply {
             setBackgroundColor(Color.WHITE)
             alpha = 0f
@@ -306,6 +344,14 @@ class CabineActivity : Activity(), CameraSession.Listener {
             addView(photo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(120) })
             addView(empty, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(filterName, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(prevArrow, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                marginStart = dp(16)
+                bottomMargin = dp(120)
+            })
+            addView(nextArrow, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(16)
+                bottomMargin = dp(120)
+            })
             addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
             addView(flash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -325,7 +371,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
             exporting > 0 -> "salvando os 5 filtros…"
             else -> "5 filtros ✓"
         }
-        counter.text = listOf(saved, mode).filter { it.isNotEmpty() }.joinToString("  ·  ")
+        val i = history.indexOf(current)
+        val position = if (history.size > 1 && i >= 0) "foto ${i + 1} de ${history.size}" else ""
+        counter.text = listOf(position, saved, mode).filter { it.isNotEmpty() }.joinToString("  ·  ")
     }
 
     private fun highlight() {
@@ -341,33 +389,80 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
     /** Foto nova: a anterior é salva com o filtro escolhido, e a nova aparece com as miniaturas. */
     private fun showShot(shot: Shot) {
-        // Com os 5 filtros ligados, a foto anterior já foi (ou está sendo) salva em todos.
-        current?.let { previous ->
-            if (!allFilters && (previous.saved == null || previous.savedFilter != previous.filter.id)) save(previous, announce = false)
-        }
+        leave(current)
         if (allFilters) saveAllFilters(shot)
         if (shot.number != deletedNumber) deletedNumber = -1
+        history += shot
+        display(shot, flash = true)
+    }
+
+    /** Passa para a foto anterior (-1) ou a seguinte (+1) da sessão. */
+    private fun step(direction: Int) {
+        val shot = current ?: return
+        val target = history.getOrNull(history.indexOf(shot) + direction) ?: return
+        leave(shot)
+        display(target, flash = false)
+    }
+
+    /**
+     * Ao sair de uma foto: salva com o filtro escolhido (com os 5 filtros ligados ela já foi,
+     * ou está sendo, salva em todos) e solta a memória pesada; voltando a ela, é relida do original.
+     */
+    private fun leave(shot: Shot?) {
+        shot ?: return
+        if (!allFilters && (shot.saved == null || shot.savedFilter != shot.filter.id)) save(shot, announce = false)
+        shot.preview = null
+        shot.thumbs.clear()
+        shot.rendered.clear()
+        if (shot.original != null) shot.data = null
+    }
+
+    /** Os bytes da foto: os da memória ou, se já saíram, lidos de novo do original salvo. */
+    private fun bytes(shot: Shot): ByteArray? = shot.data ?: shot.original?.let { PhotoStore.readBytes(this, it) }
+
+    private fun updateNav() {
+        val i = history.indexOf(current)
+        prevArrow.visibility = if (i > 0) View.VISIBLE else View.GONE
+        nextArrow.visibility = if (i >= 0 && i < history.size - 1) View.VISIBLE else View.GONE
+    }
+
+    /** Põe a foto na tela, com o filtro que já tinha sido escolhido para ela, e as miniaturas. */
+    private fun display(shot: Shot, flash: Boolean) {
         current = shot
         empty.visibility = View.GONE
         bottomBar.visibility = View.VISIBLE
-        flash.alpha = 0.85f
-        flash.animate().alpha(0f).setDuration(450).start()
+        if (flash) {
+            this.flash.alpha = 0.85f
+            this.flash.animate().alpha(0f).setDuration(450).start()
+        }
         highlight()
+        updateNav()
+        updateCounter()
+        for ((f, card) in cards) (card.getChildAt(0) as ImageView).setImageBitmap(shot.thumbs[f.id])
+        shot.rendered[shot.filter.id]?.let { photo.setImageBitmap(it) }
         val ticket = renders.incrementAndGet()
-        worker.execute {
-            val preview = PhotoStore.decodePreview(shot.data, PREVIEW_PX) ?: return@execute
+        viewer.execute {
+            if (current !== shot) return@execute // já passou para outra
+            val preview = shot.preview ?: bytes(shot)?.let { PhotoStore.decodePreview(it, PREVIEW_PX) }
+            if (preview == null) {
+                main.post { if (current === shot) Toast.makeText(this, "Não consegui abrir ${shot.name}.", Toast.LENGTH_SHORT).show() }
+                return@execute
+            }
             shot.preview = preview
             shot.rendered[CabineFilters.ALL[0].id] = preview
+            val filter = shot.filter
+            val shown = shot.rendered[filter.id]
+                ?: (CabineFilters.look(filter)?.apply(PhotoStore.scaled(preview, PREVIEW_PX)) ?: preview).also { shot.rendered[filter.id] = it }
             main.post {
                 if (current === shot && ticket == renders.get()) {
-                    photo.setImageBitmap(preview)
+                    photo.setImageBitmap(shown)
                     applyRotation()
                 }
             }
             val small = PhotoStore.scaled(preview, THUMB_PX)
             for (f in CabineFilters.ALL) {
-                val thumb = CabineFilters.look(f)?.apply(PhotoStore.scaled(small, THUMB_PX)) ?: small
-                shot.thumbs[f.id] = thumb
+                if (current !== shot) return@execute
+                val thumb = shot.thumbs[f.id] ?: (CabineFilters.look(f)?.apply(PhotoStore.scaled(small, THUMB_PX)) ?: small).also { shot.thumbs[f.id] = it }
                 main.post {
                     if (current === shot) cards.firstOrNull { it.first.id == f.id }?.second?.let { (it.getChildAt(0) as ImageView).setImageBitmap(thumb) }
                 }
@@ -388,8 +483,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
             return
         }
         val ticket = renders.incrementAndGet()
-        worker.execute {
-            val preview = shot.preview ?: PhotoStore.decodePreview(shot.data, PREVIEW_PX)?.also { shot.preview = it } ?: return@execute
+        viewer.execute {
+            if (current !== shot) return@execute
+            val preview = shot.preview ?: bytes(shot)?.let { PhotoStore.decodePreview(it, PREVIEW_PX) }?.also { shot.preview = it } ?: return@execute
             val out = CabineFilters.look(filter)?.apply(PhotoStore.scaled(preview, PREVIEW_PX)) ?: preview
             shot.rendered[filter.id] = out
             main.post { if (current === shot && shot.filter === filter && ticket == renders.get()) photo.setImageBitmap(out) }
@@ -411,8 +507,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
             then?.invoke(uri)
             return
         }
+        val data = shot.data // pode sair da memória enquanto espera na fila
         worker.execute {
-            val full = PhotoStore.decodePreview(shot.data, EXPORT_PX)
+            val full = (data ?: bytes(shot))?.let { PhotoStore.decodePreview(it, EXPORT_PX) }
             val out = full?.let { CabineFilters.look(filter)?.apply(it) ?: it }
             val name = "${shot.name.substringBeforeLast('.')}_${filter.id}.jpg"
             val uri = out?.let { PhotoStore.saveJpeg(this, session.folder, name, it) }
@@ -443,10 +540,11 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private fun saveAllFilters(shot: Shot) {
         exporting++
         updateCounter()
+        val data = shot.data
         exporter.execute {
             var done = 0
             try {
-                val full = PhotoStore.decodePreview(shot.data, EXPORT_PX) ?: return@execute
+                val full = (data ?: bytes(shot))?.let { PhotoStore.decodePreview(it, EXPORT_PX) } ?: return@execute
                 for (f in CabineFilters.ALL) {
                     if (shot.deleted) break
                     val look = CabineFilters.look(f) ?: continue
@@ -538,14 +636,27 @@ class CabineActivity : Activity(), CameraSession.Listener {
         deletedNumber = shot.number
         if (shot.saved != null) savedCount = maxOf(0, savedCount - 1)
         val files = (listOfNotNull(shot.original, shot.saved) + shot.allSaved.values + shot.extras).distinct()
+        val i = history.indexOf(shot)
+        history.remove(shot)
+        shot.preview = null
+        shot.thumbs.clear()
+        shot.rendered.clear()
+        shot.data = null
         if (current === shot) {
             current = null
             renders.incrementAndGet()
-            photo.setImageDrawable(null)
-            for ((_, card) in cards) (card.getChildAt(0) as ImageView).setImageDrawable(null)
-            bottomBar.visibility = View.GONE
-            empty.visibility = View.VISIBLE
-            highlight()
+            // Mostra a foto seguinte (ou a anterior, se era a última); sem nenhuma, volta a esperar.
+            val next = history.getOrNull(i) ?: history.getOrNull(i - 1)
+            if (next != null) {
+                display(next, flash = false)
+            } else {
+                photo.setImageDrawable(null)
+                for ((_, card) in cards) (card.getChildAt(0) as ImageView).setImageDrawable(null)
+                bottomBar.visibility = View.GONE
+                empty.visibility = View.VISIBLE
+                highlight()
+                updateNav()
+            }
         }
         updateCounter()
         // Na fila de quem salva: o que já estava sendo gravado termina antes (e se apaga sozinho, pelo "deleted").
@@ -775,14 +886,19 @@ class CabineActivity : Activity(), CameraSession.Listener {
             original?.let { discard(listOf(it)) }
             return
         }
-        if (PhotoStore.isRaw(target.name) && current?.number == target.number) {
-            current?.let { shot -> original?.let { if (shot.deleted) discard(listOf(it)) else shot.extras += it } }
+        val last = history.lastOrNull()
+        if (PhotoStore.isRaw(target.name) && last?.number == target.number) {
+            original?.let { last.extras += it }
             return
         }
-        if (current?.number == target.number && !PhotoStore.isRaw(target.name)) {
-            current = null
+        val shot = Shot(target.number, target.name, original, data)
+        if (last?.number == target.number) {
+            // Chegou o JPEG de uma foto que veio antes só em RAW: o JPEG toma o lugar dela.
+            history.remove(last)
+            last.original?.let { shot.extras += it }
+            if (current === last) current = null
         }
-        showShot(Shot(target.number, target.name, original, data))
+        showShot(shot)
     }
 
     override fun onDisconnected(session: CameraSession, reason: String?) {

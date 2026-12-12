@@ -134,6 +134,86 @@ class CabineScreenshotTest {
         org.junit.Assert.assertNull(current.get(activity))
     }
 
+    /** Passar entre as fotos: setas, arrastar com o dedo, foto nova pula para o fim, apagar mostra a vizinha. */
+    @Test
+    fun browsePhotos() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val session = ShootSession("t", "Cabine", "t", 0)
+        val colors = listOf(0xFFD03030.toInt(), 0xFF30B040.toInt(), 0xFF3050D0.toInt(), 0xFFE0C020.toInt())
+        // O original fica num arquivo, como no tablet: ao voltar numa foto ela é relida dele.
+        fun shoot(n: Int) {
+            val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(colors[n - 1]) }
+            val data = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+            val file = File.createTempFile("cabine$n", ".jpg").apply { writeBytes(data); deleteOnExit() }
+            activity.onShot(ShotTarget(session, n, "Cabine_00$n.jpg"), data, android.net.Uri.fromFile(file))
+            settle()
+        }
+        val root = activity.window.decorView
+        val photo = CabineActivity::class.java.getDeclaredField("photo").apply { isAccessible = true }.get(activity) as android.widget.ImageView
+        val counter = CabineActivity::class.java.getDeclaredField("counter").apply { isAccessible = true }.get(activity) as android.widget.TextView
+        fun shown(): Int {
+            settle()
+            val bmp = (photo.drawable as android.graphics.drawable.BitmapDrawable).bitmap
+            return bmp.getPixel(bmp.width / 2, bmp.height / 2)
+        }
+        fun near(expected: Int, actual: Int) = listOf(16, 8, 0).all { sh -> abs(((expected shr sh) and 255) - ((actual shr sh) and 255)) < 24 }
+
+        shoot(1); shoot(2); shoot(3)
+        org.junit.Assert.assertTrue(counter.text.toString(), counter.text.contains("foto 3 de 3"))
+        org.junit.Assert.assertTrue(near(colors[2], shown()))
+        org.junit.Assert.assertEquals(View.GONE, root.findViewWithContentDescription("Próxima foto")!!.visibility)
+
+        root.findViewWithContentDescription("Foto anterior")!!.performClick()
+        org.junit.Assert.assertTrue("seta voltou para a 2", near(colors[1], shown()))
+        org.junit.Assert.assertTrue(counter.text.contains("foto 2 de 3"))
+        org.junit.Assert.assertEquals(View.VISIBLE, root.findViewWithContentDescription("Próxima foto")!!.visibility)
+
+        // Arrastar para a direita: volta para a 1 (relida do arquivo original).
+        val t = android.os.SystemClock.uptimeMillis()
+        val y = photo.height / 2f
+        photo.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, 200f, y, 0))
+        photo.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 20, android.view.MotionEvent.ACTION_MOVE, 500f, y, 0))
+        photo.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 40, android.view.MotionEvent.ACTION_MOVE, 800f, y, 0))
+        photo.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_UP, 900f, y, 0))
+        org.junit.Assert.assertTrue("arrastar voltou para a 1", near(colors[0], shown()))
+        org.junit.Assert.assertTrue(counter.text.contains("foto 1 de 3"))
+        save(root, File(dir, "cabine-5-passar-fotos.png"))
+
+        // Foto nova enquanto mostra uma antiga: pula para a nova.
+        shoot(4)
+        org.junit.Assert.assertTrue(near(colors[3], shown()))
+        org.junit.Assert.assertTrue(counter.text.contains("foto 4 de 4"))
+
+        // Apagar a última mostra a anterior.
+        root.findViewWithContentDescription("Apagar")!!.performClick()
+        looper.idle()
+        (org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog).getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        org.junit.Assert.assertTrue("apagar mostrou a 3", near(colors[2], shown()))
+        org.junit.Assert.assertTrue(counter.text.contains("foto 3 de 3"))
+    }
+
+    private fun settle() {
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        repeat(15) {
+            Thread.sleep(150)
+            looper.idleFor(java.time.Duration.ofMillis(100))
+        }
+    }
+
+    private fun abs(v: Int) = if (v < 0) -v else v
+
+    private fun save(root: View, file: File) {
+        root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, root.width, root.height)
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     private fun View.findViewWithContentDescription(text: String): View? {
         if (contentDescription == text) return this
         if (this is android.view.ViewGroup) for (i in 0 until childCount) getChildAt(i).findViewWithContentDescription(text)?.let { return it }
