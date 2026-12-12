@@ -143,7 +143,7 @@ function adminOk(given) {
 const clientIp = (req) => String(req.headers["x-real-ip"] || req.headers["x-vercel-forwarded-for"] || req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "anon";
 // Limites por IP. Falhas (código errado, senha errada) bloqueiam por 1 hora; criar espaço também tem teto.
 // O volume geral (todo pedido, inclusive a sincronização a cada 4 s) tem uma janela de 10 minutos.
-const LIMITS = { join: [30, 3600], admin: [10, 3600], redeem: [20, 3600], create: [20, 3600], recover: [10, 3600], mail: [5, 3600] };
+const LIMITS = { join: [30, 3600], admin: [10, 3600], redeem: [20, 3600], create: [20, 3600], recover: [10, 3600], mail: [5, 3600], cerr: [30, 3600] };
 // Teto global de códigos errados por hora (todas as origens somadas): segura ataques distribuídos.
 const GLOBAL_FAIL_MAX = 3000;
 const RATE_MAX = 1500, RATE_WINDOW = 600;
@@ -200,6 +200,37 @@ async function sendMail(to, subject, html, text) {
     body: JSON.stringify({ from: process.env.NOS_DOIS_EMAIL_FROM, to: [to], subject, html, text }),
   });
   if (!r.ok) throw new Error("envio de e-mail " + r.status);
+}
+// ----- Sincronização por diferença -----
+// Cada gravação marca o item em nd:<id>:chg (sorted set: item -> versão). O "get" com "since" devolve só
+// os itens com versão maior. Antes do INCR a marca vai com CHG_PENDING (maior que qualquer versão):
+// assim um "get" que leia no meio da gravação já inclui o item, e nada se perde por ordem de chegada.
+const CHG_PENDING = "9000000000000000";
+const CHG_KEEP = MAX_DOCS + 1000; // o histórico guarda os itens mais recentes; quem estiver mais atrás baixa tudo
+const DELTA_MAX = 600;
+async function trimChanges(st, id, v) {
+  if (v % 200 !== 0) return;
+  const CH = `nd:${id}:chg`;
+  const [n] = await redis(st, ["ZCARD", CH]);
+  if (n <= CHG_KEEP) return;
+  const cut = n - CHG_KEEP - 1;
+  const [row] = await redis(st, ["ZRANGE", CH, String(cut), String(cut), "WITHSCORES"]);
+  const floor = Array.isArray(row) && row.length > 1 ? Number(row[1]) : 0;
+  await redis(st, ["ZREMRANGEBYRANK", CH, "0", String(cut)], ["SET", `nd:${id}:chgmin`, String(floor)]);
+}
+// Trava curta por item: duas gravações no mesmo item ao mesmo tempo não apagam uma à outra.
+async function lockDoc(st, id, field) {
+  const k = `nd:${id}:lk:${field}`, tok = crypto.randomBytes(6).toString("hex");
+  for (let i = 0; i < 25; i++) {
+    const [ok] = await redis(st, ["SET", k, tok, "NX", "PX", "4000"]);
+    if (ok) return { k, tok };
+    await new Promise((r) => setTimeout(r, 40 + Math.random() * 60));
+  }
+  return null;
+}
+// Texto de erro vindo do app: corta, tira e-mails, códigos e números longos (nada que identifique o casal).
+function cleanErr(v, n) {
+  return String(v || "").slice(0, n).replace(/[^\s@]+@[^\s@]+/g, "[email]").replace(/[A-Za-z0-9_-]{16,}/g, "[…]").replace(/\d{5,}/g, "[#]").replace(/[\u0000-\u001f]/g, " ");
 }
 const log = (level, event, extra) => console[level === "error" ? "error" : "warn"](JSON.stringify({ level, event, ...(extra || {}) }));
 
@@ -312,6 +343,42 @@ async function payWebhook(req, res, rawBody) {
   }
 }
 
+const SCHED = "nd:sched";
+const subjectOf = (req) => `https://${String((req.headers || {})["x-forwarded-host"] || (req.headers || {}).host || "nos-dois.app").split(",")[0].trim()}`;
+async function sendTo(st, id, to, msg, subject) {
+  const P = `nd:${id}:push`;
+  const [flat] = await redis(st, ["HGETALL", P]);
+  const pairs = Array.isArray(flat) ? flat : Object.entries(flat || {}).flat();
+  const subs = [];
+  for (let i = 0; i + 1 < pairs.length; i += 2) if (String(pairs[i]).startsWith(to + ":")) { try { subs.push([pairs[i], JSON.parse(pairs[i + 1])]); } catch {} }
+  if (!subs.length) return 0;
+  const payload = JSON.stringify({ title: msg.title, body: msg.body, view: msg.view, tag: msg.tag });
+  const jwk = await vapidKey(st);
+  let sent = 0;
+  await Promise.all(subs.map(async ([field, sub]) => {
+    try {
+      const status = await push.send(sub, payload, jwk, subject);
+      if (status === 404 || status === 410) await redis(st, ["HDEL", P, field]);
+      else if (status < 300) sent++;
+    } catch {}
+  }));
+  return sent;
+}
+// Avisos agendados que já venceram. Chamado pelo /api/cron (Vercel Cron ou outro agendador com CRON_SECRET).
+async function runScheduled(st, subject, now = Date.now()) {
+  const [due] = await redis(st, ["ZRANGEBYSCORE", SCHED, "-inf", String(now), "LIMIT", "0", "100"]);
+  let sent = 0, done = 0;
+  for (const member of due || []) {
+    const [removed] = await redis(st, ["ZREM", SCHED, member]); // quem remove é quem envia: sem aviso duplicado
+    if (!removed) continue;
+    let m = null; try { m = JSON.parse(member); } catch { continue; }
+    const [auth] = await redis(st, ["GET", `nd:${m.id}:auth`]);
+    if (!auth) continue; // espaço apagado
+    done++; sent += await sendTo(st, m.id, m.to, m, subject).catch(() => 0);
+  }
+  return { due: (due || []).length, done, sent };
+}
+
 module.exports = async (req, res) => {
   res.setHeader("cache-control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
@@ -319,6 +386,16 @@ module.exports = async (req, res) => {
   if (typeof body === "string") { try { body = JSON.parse(body || "{}"); } catch { return res.status(400).json({ error: "JSON inválido." }); } }
   const st = storage();
   if (body.op === "ping") return res.status(200).json({ ok: true, storage: !!st, contact: contactInfo(), features: { email: mailOn(), pay: !!pay.provider() }, prices: { m: pay.PRICES.m.cents, y: pay.PRICES.y.cents }, legal: { completo: LEGAL.completo } });
+  if (body.op === "clientError") {
+    // Erro do app no aparelho de alguém: vira um log estruturado, sem dados pessoais. Nunca falha para quem mandou.
+    try {
+      const ip = clientIp(req);
+      if (st && (await overLimit(st, "cerr", ip))) return res.status(200).json({ ok: true });
+      if (st) await countHit(st, "cerr", ip);
+      log("error", "erro_app", { msg: cleanErr(body.msg, 160), onde: cleanErr(body.where, 20), src: String(body.src || "").replace(/[^\w.:-]/g, "").slice(0, 40), tela: String(body.view || "").replace(/[^a-z]/g, "").slice(0, 20), ver: String(body.ver || "").replace(/[^\w.]/g, "").slice(0, 10), modo: String(body.mode || "").replace(/[^a-z]/g, "").slice(0, 10) });
+    } catch {}
+    return res.status(200).json({ ok: true });
+  }
   if (!st) return res.status(503).json({ error: "Armazenamento não configurado." });
 
   try {
@@ -453,10 +530,28 @@ module.exports = async (req, res) => {
 
     const PL = `nd:${id}:plan`;
     if (body.op === "get") {
-      const [v, planRaw, hits] = await redis(st, ["GET", V], ["GET", PL], ...rateCmds(ip));
+      const CH = `nd:${id}:chg`, CM = `nd:${id}:chgmin`;
+      const [v, planRaw, floorRaw, hits] = await redis(st, ["GET", V], ["GET", PL], ["GET", CM], ...rateCmds(ip));
       if (hits > RATE_MAX) return res.status(429).json({ error: "Muitos pedidos agora. Espere alguns minutos." });
-      const ver = Number(v || 0); const plan = planStatus(planRaw);
-      if (Number(body.since || 0) === ver) return res.status(200).json({ changed: false, v: ver, plan });
+      const ver = Number(v || 0); const plan = planStatus(planRaw); const since = Number(body.since || 0);
+      if (since === ver) return res.status(200).json({ changed: false, v: ver, plan });
+      // Só o que mudou desde "since" (itens apagados vêm como null). Sem histórico suficiente, manda tudo.
+      if (floorRaw != null && since > 0 && since < ver && since >= Number(floorRaw)) {
+        const [fields] = await redis(st, ["ZRANGEBYSCORE", CH, "(" + since, "+inf"]);
+        if (Array.isArray(fields) && fields.length <= DELTA_MAX) {
+          const delta = {};
+          if (fields.length) {
+            const [vals] = await redis(st, ["HMGET", H, ...fields]);
+            fields.forEach((f, i) => {
+              const [col, doc] = String(f).split("/"); if (!COLS.has(col) || !doc) return;
+              let val = null; try { val = vals[i] == null ? null : JSON.parse(vals[i]); } catch { return; }
+              (delta[col] = delta[col] || {})[doc] = val;
+            });
+          }
+          return res.status(200).json({ changed: true, v: ver, delta, plan });
+        }
+      }
+      if (floorRaw == null) await redis(st, ["SET", CM, String(ver), "NX"]); // espaços antigos: o histórico começa aqui
       const [flat] = await redis(st, ["HGETALL", H]);
       const data = {};
       const pairs = Array.isArray(flat) ? flat : Object.entries(flat || {}).flat();
@@ -646,29 +741,31 @@ module.exports = async (req, res) => {
       await redis(st, ["HDEL", P, `a:${h}`, `b:${h}`]);
       return res.status(200).json({ ok: true });
     }
-    if (body.op === "notify") {
+    if (body.op === "notify" || body.op === "notifyCancel") {
       const to = body.to === "a" || body.to === "b" ? body.to : null;
       if (!to) return res.status(400).json({ error: "Destino inválido." });
+      const clip = (s, n) => String(s || "").slice(0, n);
+      const tag = clip(body.tag, 40).replace(/[^\w-]/g, "") || "nos-dois";
+      const SK = `nd:${id}:sch:${to}:${tag}`; // um agendado por destino e assunto: reagendar troca o anterior
+      if (body.op === "notifyCancel") {
+        const [old] = await redis(st, ["GET", SK]);
+        if (old) await redis(st, ["ZREM", SCHED, old], ["DEL", SK]);
+        return res.status(200).json({ ok: true });
+      }
       const RL = `nd:${id}:nrl`;
       const [count] = await redis(st, ["INCR", RL], ["EXPIRE", RL, "3600"]);
       if (count > 200) return res.status(429).json({ error: "Avisos demais por agora." });
-      const [flat] = await redis(st, ["HGETALL", P]);
-      const pairs = Array.isArray(flat) ? flat : Object.entries(flat || {}).flat();
-      const subs = [];
-      for (let i = 0; i + 1 < pairs.length; i += 2) if (String(pairs[i]).startsWith(to + ":")) { try { subs.push([pairs[i], JSON.parse(pairs[i + 1])]); } catch {} }
-      if (!subs.length) return res.status(200).json({ sent: 0 });
-      const clip = (s, n) => String(s || "").slice(0, n);
-      const payload = JSON.stringify({ title: clip(body.title, 80), body: clip(body.body, 300), view: clip(body.view, 20), tag: clip(body.tag, 40) });
-      const jwk = await vapidKey(st);
-      const subject = `https://${String(req.headers["x-forwarded-host"] || req.headers.host || "nos-dois.app").split(",")[0].trim()}`;
-      let sent = 0;
-      await Promise.all(subs.map(async ([field, sub]) => {
-        try {
-          const status = await push.send(sub, payload, jwk, subject);
-          if (status === 404 || status === 410) await redis(st, ["HDEL", P, field]);
-          else if (status < 300) sent++;
-        } catch {}
-      }));
+      const msg = { title: clip(body.title, 80), body: clip(body.body, 300), view: clip(body.view, 20), tag };
+      const at = Number(body.at || 0);
+      if (at > Date.now() + 30000) {
+        // Recado com hora marcada: o aviso sai na hora certa (pelo /api/cron), não agora.
+        if (at > Date.now() + 366 * 864e5) return res.status(400).json({ error: "Data longe demais." });
+        const member = JSON.stringify({ id, to, tag, n: crypto.randomBytes(4).toString("hex"), ...msg });
+        const [old] = await redis(st, ["GET", SK]);
+        await redis(st, ...(old ? [["ZREM", SCHED, old]] : []), ["ZADD", SCHED, String(at), member], ["SET", SK, member, "PX", String(at - Date.now() + 864e5)]);
+        return res.status(200).json({ scheduled: true, cron: !!process.env.CRON_SECRET });
+      }
+      const sent = await sendTo(st, id, to, msg, subjectOf(req));
       return res.status(200).json({ sent });
     }
 
@@ -679,7 +776,9 @@ module.exports = async (req, res) => {
         const [raw] = await redis(st, ["GET", `nd:pay:${ref}`]); let c = null; try { c = JSON.parse(raw); } catch {}
         if (c) await redis(st, ["SET", `nd:pay:${ref}`, JSON.stringify({ plan: c.plan, months: c.months, cents: c.cents, status: c.status, via: c.via, provider: c.provider || null, providerId: c.providerId || null, createdAt: c.createdAt, paidAt: c.paidAt || null, space: null })]);
       }
-      await redis(st, ["DEL", H, V, PL, `${PL}:lock`, `nd:${id}:push`, `nd:${id}:nrl`, `nd:${id}:dev`, `nd:${id}:auth`,
+      const [schA, schB] = await redis(st, ["GET", `nd:${id}:sch:a:rec`], ["GET", `nd:${id}:sch:b:rec`]);
+      for (const m of [schA, schB]) if (m) await redis(st, ["ZREM", SCHED, m]);
+      await redis(st, ["DEL", H, V, PL, `${PL}:lock`, `nd:${id}:chg`, `nd:${id}:chgmin`, `nd:${id}:sch:a:rec`, `nd:${id}:sch:b:rec`, `nd:${id}:push`, `nd:${id}:nrl`, `nd:${id}:dev`, `nd:${id}:auth`,
         `nd:${id}:code:a`, `nd:${id}:code:b`, `nd:${id}:cp:a`, `nd:${id}:cp:b`, `nd:${id}:rc:a`, `nd:${id}:rc:b`, `nd:${id}:ml:a`, `nd:${id}:ml:b`,
         `nd:${id}:pays`, `nd:${id}:payrl`, ...ex.legacy.map((c) => `nd:code:${c}`), ...ex.cp.map((i) => `nd:ch:${i}`), ...ex.rc.map((h) => `nd:rc:${h}`), ...ex.ml.map((i) => `nd:ml:${i}`)]);
       return res.status(200).json({ ok: true });
@@ -689,8 +788,13 @@ module.exports = async (req, res) => {
     if (!COLS.has(col) || !DOC_RE.test(String(doc || ""))) return res.status(400).json({ error: "Documento inválido." });
     const field = `${col}/${doc}`;
 
+    const CH = `nd:${id}:chg`;
     if (body.op === "del") {
-      const [, v] = await redis(st, ["HDEL", H, field], ["INCR", V]);
+      const lk = await lockDoc(st, id, field);
+      if (!lk) return res.status(503).json({ error: "Muita gente mexendo agora. Tente de novo." });
+      const [, , v] = await redis(st, ["HDEL", H, field], ["ZADD", CH, CHG_PENDING, field], ["INCR", V]);
+      await redis(st, ["ZADD", CH, String(v), field], ["DEL", lk.k]);
+      await trimChanges(st, id, v);
       return res.status(200).json({ v });
     }
 
@@ -701,17 +805,19 @@ module.exports = async (req, res) => {
       }
       if (!body.data || typeof body.data !== "object" || Array.isArray(body.data)) return res.status(400).json({ error: "Dados inválidos." });
       let value = cleanData(body.data);
-      if (body.op === "merge") {
-        const [cur] = await redis(st, ["HGET", H, field]);
-        let base = {}; try { base = cur ? JSON.parse(cur) : {}; } catch {}
-        value = deepMerge(base, value);
-      }
-      const json = JSON.stringify(value);
-      if (json.length > MAX_DOC_BYTES) return res.status(413).json({ error: "Documento grande demais." });
-      const [exists, count] = await redis(st, ["HEXISTS", H, field], ["HLEN", H]);
-      if (!exists && count >= MAX_DOCS) return res.status(413).json({ error: "Espaço cheio." });
-      const [, v] = await redis(st, ["HSET", H, field, json], ["INCR", V]);
-      return res.status(200).json({ v });
+      const lk = await lockDoc(st, id, field);
+      if (!lk) return res.status(503).json({ error: "Muita gente mexendo agora. Tente de novo." });
+      try {
+        const [cur, count] = await redis(st, ["HGET", H, field], ["HLEN", H]);
+        if (body.op === "merge") { let base = {}; try { base = cur ? JSON.parse(cur) : {}; } catch {} value = deepMerge(base, value); }
+        const json = JSON.stringify(value);
+        if (json.length > MAX_DOC_BYTES) return res.status(413).json({ error: "Documento grande demais." });
+        if (cur == null && count >= MAX_DOCS) return res.status(413).json({ error: "Espaço cheio." });
+        const [, , v] = await redis(st, ["HSET", H, field, json], ["ZADD", CH, CHG_PENDING, field], ["INCR", V]);
+        await redis(st, ["ZADD", CH, String(v), field]);
+        await trimChanges(st, id, v);
+        return res.status(200).json({ v });
+      } finally { await redis(st, ["DEL", lk.k]).catch(() => {}); }
     }
 
     return res.status(400).json({ error: "Operação desconhecida." });
@@ -722,3 +828,5 @@ module.exports = async (req, res) => {
   }
 };
 module.exports.payWebhook = payWebhook;
+module.exports.runScheduled = runScheduled;
+module.exports.storage = () => storage();

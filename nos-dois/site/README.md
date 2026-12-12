@@ -17,6 +17,28 @@ Sem o passo 4 o site funciona, mas salva só no aparelho (sem sincronizar o casa
 - O servidor guarda só o hash da chave do espaço, e a chave nunca vai em links. Se um código vazar, "Gerar outro" invalida o antigo.
 - Links antigos no formato `/#entrar-<id>-<chave>` não abrem mais o espaço.
 
+## Sincronização, modo sem internet e atualizações
+- **Só o que mudou:** cada gravação marca o item num histórico (`nd:<id>:chg`). O app pede "o que mudou desde a versão X" e recebe só esses itens (os apagados vêm como `null`). Espaços antigos baixam tudo uma vez e passam a usar a diferença.
+- **Edição ao mesmo tempo:** cada item tem uma trava curta no servidor. Se os dois mexem em campos diferentes do mesmo item, os dois campos ficam. No mesmo campo, vale a última gravação, e os dois aparelhos terminam iguais.
+- **Sem internet:** o que se faz fica numa fila no aparelho (`nd-outq-v1`) e numa cópia local. O app avisa numa faixa ("Sem conexão · 2 alterações guardadas neste aparelho") e envia sozinho quando a conexão volta, mesmo que o app tenha sido fechado.
+- **Abrir rápido:** quem já entrou vê na hora a última cópia do aparelho; a conferência com o servidor acontece em segundo plano. Toda chamada tem tempo limite (o app não fica preso na tela de abertura).
+- **Versão nova:** o service worker busca a página na rede primeiro (em rede ruim, depois de 4 s, abre a cópia guardada). Quando sai uma versão nova, o app recarrega sozinho se ninguém estiver digitando; se estiver, aparece "Tem uma versão nova do app · Atualizar". `APP_VER` (index.html) e `VER` (sw.js) sobem juntos; o `npm run check` confere.
+- **Partes sob demanda:** retrospectiva, livro do casal, Família, Cofre e demonstração ficam em `extra.js`, baixado só quando alguém abre (ou quando o celular folga, na primeira visita). Fica guardado para o modo sem internet.
+
+## Avisos com hora marcada
+- Recado agendado: o aviso no celular do outro é guardado no servidor e sai na hora marcada pelo **`/api/cron`**. Reagendar troca o anterior; retirar o recado cancela. Cada aviso sai uma vez só.
+- Com o app aberto na tela, os avisos que chegaram na bandeja são fechados (a novidade já aparece dentro do app).
+- Para ligar, crie `CRON_SECRET` (texto aleatório com 16+ caracteres) no Vercel e chame `/api/cron` **a cada minuto** com o cabeçalho `Authorization: Bearer <CRON_SECRET>`. No plano Pro do Vercel, dá para usar o Vercel Cron (`"crons": [{"path": "/api/cron", "schedule": "* * * * *"}]` no `vercel.json`); no plano Hobby, o Vercel Cron só roda uma vez por dia, então use um agendador externo gratuito. Sem isso, o recado continua aparecendo na hora certa para quem abrir o app.
+
+| Nome | Para quê |
+|---|---|
+| `CRON_SECRET` | Senha do `/api/cron` (avisos agendados). Sem ela, o endpoint recusa tudo. |
+
+## Erros e registros
+- Erros do app no aparelho de alguém vão para o log do Vercel como `erro_app` (mensagem, arquivo:linha, tela, versão), sem textos, nomes, e-mails ou códigos do casal (o servidor ainda corta e-mails, sequências longas e números). Limite de 30 por IP por hora.
+- Se uma tela quebrar, aparece "Ops, esta tela travou" com "Voltar ao início", "Recarregar o app" e "Baixar uma cópia dos dados". Os dados não se perdem.
+- Erros do servidor saem como `erro_servidor`; avisos agendados como `avisos_agendados`.
+
 ## Teste grátis, plano grátis e Premium
 
 - Todo espaço **criado a partir desta versão** ganha 7 dias com tudo liberado. Espaços mais antigos seguem completos, sem prazo ("casal fundador").
@@ -68,7 +90,7 @@ Para ligar um gateway real falta: escolher o gateway, criar o adaptador em `api/
 - Dados gravados passam por limpeza de chaves perigosas (`__proto__`, `constructor`, `prototype`) e limite de profundidade.
 
 ## Testes
-Em `nos-dois/`: `npm test` (datas em três fusos, servidor com Redis em memória, pagamentos com gateway simulado, dados da demo) e `npm run check` (cópia do index.html, textos provisórios, sintaxe, dados legais). Não há dependências para instalar.
+Em `nos-dois/`: `npm test` (datas em três fusos, servidor com Redis em memória, sincronização por diferença, edição simultânea, avisos agendados, pagamentos com gateway simulado, dados da demo) e `npm run check` (cópia do index.html, textos provisórios, sintaxe, dados legais). Não há dependências para instalar.
 
 ## Limites atuais
 - Sem login por conta: o acesso é pelos códigos de entrada.

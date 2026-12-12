@@ -27,7 +27,12 @@ if (LEGAL.completo) ok("dados do responsável preenchidos em site/legal.js");
 else (prod ? bad : warn)(`faltam dados do responsável em nos-dois/site/legal.js: ${LEGAL.faltando.join(", ")}. As páginas mostram um aviso neutro até lá.`);
 
 const sw = fs.readFileSync(path.join(site, "sw.js"), "utf8");
-/const CACHE = "nos-dois-v\d+"/.test(sw) ? ok("service worker com versão de cache") : bad("sw.js sem CACHE versionado");
+const swVer = (sw.match(/const VER = "(\d+)"/) || [])[1];
+const appVer = (fs.readFileSync(path.join(site, "index.html"), "utf8").match(/const APP_VER = "(\d+)"/) || [])[1];
+swVer ? ok("service worker com versão de cache") : bad("sw.js sem VER");
+swVer && swVer === appVer ? ok(`versão do app igual à do service worker (${appVer})`) : bad(`APP_VER do index.html (${appVer}) diferente do VER do sw.js (${swVer}): suba os dois juntos`);
+try { new Function(fs.readFileSync(path.join(site, "extra.js"), "utf8")); ok("extra.js sem erro de sintaxe"); } catch (e) { bad("extra.js com erro de sintaxe: " + e.message); }
+try { new Function(sw); ok("sw.js sem erro de sintaxe"); } catch (e) { bad("sw.js com erro de sintaxe: " + e.message); }
 
 console.log(fail ? `\n${fail} problema(s).` : "\nTudo certo.");
 process.exit(fail ? 1 : 0);
