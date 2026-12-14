@@ -9,8 +9,8 @@ import org.junit.Test
 import java.net.HttpURLConnection
 import java.net.URL
 
-class PhotoLinkServerTest {
-    private val server = PhotoLinkServer { "Benza no P10" }.apply { start() }
+class PhotoLinkTest {
+    private val server = GalleryServer(GalleryServer.linksOnly { "Benza no P10" }).apply { start() }
 
     @After fun stop() = server.stop()
 
@@ -34,7 +34,7 @@ class PhotoLinkServerTest {
         assertArrayEquals(jpeg, get("/f/$id.jpg").second)
         assertEquals(404, get("/f/outrocodigo").first)
         assertEquals(404, get("/").first)
-        assertEquals("http://192.168.43.1:${server.port}/f/$id", server.url(id, "192.168.43.1"))
+        assertEquals("http://192.168.43.1:${server.port}/f/$id", server.linkUrl(id, "192.168.43.1"))
     }
 
     @Test
@@ -44,7 +44,7 @@ class PhotoLinkServerTest {
 
     @Test
     fun wifiQrEscapesSpecialCharacters() {
-        assertEquals("WIFI:T:WPA;S:Revela\\;Cabine;P:se\\:nha;;", PhotoLinkServer.wifiQr("Revela;Cabine", "se:nha"))
-        assertEquals("WIFI:T:nopass;S:Festa;;", PhotoLinkServer.wifiQr("Festa", ""))
+        assertEquals("WIFI:T:WPA;S:Revela\\;Cabine;P:se\\:nha;;", GalleryServer.wifiQr("Revela;Cabine", "se:nha"))
+        assertEquals("WIFI:T:nopass;S:Festa;;", GalleryServer.wifiQr("Festa", ""))
     }
 }

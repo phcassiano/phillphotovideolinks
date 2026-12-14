@@ -67,7 +67,6 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private lateinit var salesCounter: TextView
     private lateinit var printButton: Button
     private lateinit var printFavoritesButton: Button
-    private lateinit var printFrameButton: Button
     private lateinit var printCounter: TextView
     private lateinit var brandSettings: BrandSettings
     private lateinit var license: LicenseManager
@@ -136,12 +135,11 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private lateinit var presetNote: TextView
     private lateinit var watermarkButton: Button
     private lateinit var shareButton: Button
-    private lateinit var shareAllButton: Button
     private lateinit var qrButton: Button
+    private lateinit var showCounter: TextView
+    private lateinit var eventButton: Button
     private lateinit var counter: TextView
     private lateinit var frameButton: Button
-    private lateinit var slideshowButton: Button
-    private lateinit var brandButton: Button
 
     private class Tile(val frame: FrameLayout, val image: ImageView, val marks: TextView)
 
@@ -238,7 +236,6 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         setLink(LINK_OFF)
         viewer.frame = frameIndex
         updateFrameButton()
-        updateBrandButton()
         presetStrip.rebuild()
         lookChanged(rerender = false)
         openSession(sessions.current() ?: sessions.create(SessionNames.DEFAULT_NAME))
@@ -258,6 +255,10 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             main.post { if (!isDestroyed) updateLicense() }
         }.start()
         if (ftpEnabled && license.state().active) startFtp()
+        // Modo evento continua de onde parou (a galeria só sobe se o tablet já estiver numa rede).
+        if (eventMode && eventWants("gallery") && license.state().active && GalleryServer.localAddress() != null) startServer()
+        updateEventButton()
+        if (license.state().active) main.postDelayed({ if (!isDestroyed) showTipsOnce() }, 800)
         if (!handleUsbIntent(intent)) tryReconnect()
     }
 
@@ -699,10 +700,11 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         printFavoritesButton.text = if (queue == 0) "Imprimir favoritas" else "Imprimir favoritas novas ($queue)"
         printFavoritesButton.isEnabled = queue > 0
         val sent = shoot.photos.sumOf { it.printed }
-        salesCounter.text = salesSummary()
-        liveCounter.text = liveSummary()
-        printCounter.text = (if (sent == 0) "Nenhuma impressão nesta sessão" else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão") +
-            if (printFrame.viaSelphyApp) " · pelo app SELPHY" else " · pela impressão do Android"
+        showOnly(salesCounter, salesSummary().takeUnless { it.startsWith("Nenhuma") })
+        showOnly(liveCounter, liveSummary())
+        updateEventButton()
+        showOnly(printCounter, if (sent == 0) null else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão" +
+            if (printFrame.viaSelphyApp) " · pelo app SELPHY" else " · pela impressão do Android")
     }
 
     /**
@@ -786,7 +788,26 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         return "${target.title}: $state · ${copies.size} desta sessão na pasta" + if (stale > 0) " ($stale com o visual antigo)" else ""
     }
 
-    private fun liveSummary() = LiveTarget.values().joinToString("\n") { liveLine(it) }
+    /** Só as plataformas em uso (ligadas ou com fotos na pasta); null se nenhuma. */
+    private fun liveSummary(): String? = LiveTarget.values()
+        .filter { t -> live.getValue(t).auto || shoot.photos.any { live.getValue(t).copy(it) != null } }
+        .joinToString("\n") { liveLine(it) }.ifEmpty { null }
+
+    /** Contadores embaixo dos cards: aparecem só quando há algo acontecendo. */
+    private fun showOnly(view: TextView, text: String?) {
+        view.text = text ?: ""
+        view.visibility = if (text == null) View.GONE else View.VISIBLE
+    }
+
+    /** Escolher a plataforma do upload em tempo real. */
+    private fun chooseLive() {
+        val targets = LiveTarget.values()
+        AlertDialog.Builder(this)
+            .setTitle("Upload em tempo real")
+            .setItems(targets.map { liveLine(it) }.toTypedArray()) { _, i -> editLive(targets[i]) }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
 
     /** Envio na hora: a foto entra (ou sai) da pasta de cada plataforma ligada, conforme as regras dela. */
     private fun autoUpload(photo: SessionPhoto) {
@@ -867,6 +888,138 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 }
             }
         }
+    }
+
+    /** Os jeitos de mostrar as fotos ao cliente, num lugar só. */
+    private fun chooseShow() {
+        val on = server?.running == true
+        val options = listOf(
+            "Passar sozinho no tablet (exibição em tela cheia)" to { choosePresentation() },
+            "O cliente navega no tablet (modo cliente)" to { setClientMode(true) },
+            "No celular do cliente (QR Code da galeria)${if (on) " · no ar" else ""}" to { showQr() },
+            "Na TV ou no notebook (slideshow)${if (on) " · no ar" else ""}" to { showSlideshow() },
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Mostrar ao cliente")
+            .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    /** A sua marca em cada saída: fotos, galeria do cliente e impressão. */
+    private var watermarkLabel = "marca d'água desligada"
+
+    private fun chooseBrand() {
+        val options = listOf(
+            "${watermarkLabel.replaceFirstChar { it.uppercase() }} (nas fotos)" to { editWatermark() },
+            "Nome, Instagram e WhatsApp na galeria do cliente${brandSettings.studio.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}" to { editBrand() },
+            "Moldura e selo da impressão" to { editPrintFrame() },
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Sua marca")
+            .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    // ---- Modo evento ----
+
+    private var eventMode: Boolean
+        get() = prefs().getBoolean(KEY_EVENT_MODE, false)
+        set(value) = prefs().edit().putBoolean(KEY_EVENT_MODE, value).apply()
+
+    /** O que o Modo evento liga (fica lembrado para a próxima vez). */
+    private fun eventWants(item: String) = prefs().getBoolean("$KEY_EVENT_MODE.$item", item == "select" || item == "gallery")
+
+    private fun updateEventButton() {
+        if (!::eventButton.isInitialized) return
+        val on = eventMode
+        val parts = buildList {
+            if (autoSelect) add("seleção")
+            LiveTarget.values().filter { live.getValue(it).auto }.forEach { add(it.title) }
+            if (server?.running == true) add("galeria")
+        }
+        eventButton.text = if (on) "Ligado: ${parts.joinToString(", ").ifEmpty { "nada marcado" }}" else "Desligado · tocar para ligar"
+        eventButton.setTextColor(if (on) Palette.GOLD else Palette.TEXT)
+    }
+
+    /** Um interruptor para o evento: seleção automática, upload na hora e galeria por QR de uma vez. */
+    private fun chooseEventMode() {
+        if (!requireLicense()) return
+        val items = listOf(
+            "select" to "Seleção automática (separa tremidas, olhos fechados e repetidas)",
+            "fotop" to "Upload na hora para a Fotop",
+            "banlek" to "Upload na hora para a Banlek",
+            "gallery" to "Galeria do cliente no ar (QR Code e slideshow)",
+        )
+        val checks = items.map { (key, text) ->
+            android.widget.CheckBox(this).apply {
+                this.text = text
+                isChecked = eventWants(key)
+                setTextColor(Palette.TEXT)
+                setPadding(0, dp(6), 0, dp(6))
+            }
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(label("Liga tudo o que o evento precisa de uma vez. As regras de cada plataforma (quais fotos) ficam em Entregar › Upload em tempo real.", 13f, MUTED).apply {
+                setPadding(0, 0, 0, dp(10))
+            })
+            checks.forEach { addView(it) }
+        }
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Modo evento")
+            .setView(ScrollView(this).apply { addView(column) })
+            .setPositiveButton(if (eventMode) "Aplicar" else "Ligar modo evento") { _, _ ->
+                val edit = prefs().edit()
+                items.forEachIndexed { i, (key, _) -> edit.putBoolean("$KEY_EVENT_MODE.$key", checks[i].isChecked) }
+                edit.apply()
+                switchEventMode(true)
+            }
+            .setNegativeButton("Cancelar", null)
+        if (eventMode) builder.setNeutralButton("Desligar") { _, _ -> switchEventMode(false) }
+        builder.show()
+    }
+
+    private fun switchEventMode(on: Boolean) {
+        eventMode = on
+        if (on) {
+            if (eventWants("select")) autoSelect = true
+            for (target in LiveTarget.values()) {
+                val settings = live.getValue(target)
+                settings.auto = eventWants(target.id)
+                if (settings.auto) shoot.photos.filter { settings.wants(it) }.takeIf { it.isNotEmpty() }?.let { exportLive(target, it, announce = false) }
+            }
+            if (eventWants("gallery")) startServer()
+            setStatus("Modo evento ligado.")
+        } else {
+            LiveTarget.values().forEach { live.getValue(it).auto = false }
+            server?.stop()
+            server = null
+            updateQrButton()
+            setStatus("Modo evento desligado. A seleção automática continua como estava.")
+        }
+        updatePrintButtons()
+        updateEventButton()
+    }
+
+    /** Dicas de gestos: uma vez só, no primeiro uso. */
+    private fun showTipsOnce() {
+        if (prefs().getBoolean(KEY_TIPS_SHOWN, false)) return
+        prefs().edit().putBoolean(KEY_TIPS_SHOWN, true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Dicas rápidas")
+            .setMessage(
+                listOf(
+                    "Dois toques na foto: zoom 100% para conferir o foco",
+                    "Pinça: amplia · deslizar: troca de foto",
+                    "Segurar a foto: vê sem o preset",
+                    "Segurar uma miniatura: esconder, apagar ou marcar como boa",
+                ).joinToString("\n\n") { "•  $it" },
+            )
+            .setPositiveButton("Entendi", null)
+            .show()
     }
 
     /** Ligar o envio na hora para uma plataforma, quais fotos, e mandar as que já estão na sessão. */
@@ -1939,8 +2092,9 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     private fun updateQrButton() {
         val on = server?.running == true
-        qrButton.text = if (on) "QR code para o cliente (no ar)" else "QR code para o cliente"
-        slideshowButton.text = if (on) "Slideshow para TV (no ar)" else "Slideshow para TV"
+        showCounter.text = if (on) "Galeria do cliente e slideshow no ar" else ""
+        showCounter.visibility = if (on) View.VISIBLE else View.GONE
+        updateEventButton()
     }
 
     // ---- Slideshow, marca e moldura ----
@@ -2185,8 +2339,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             brandSettings.whatsapp = whatsapp.text.toString()
             brandSettings.useLogo = useLogo.isChecked
             logoCache = null
-            updateBrandButton()
-        }
+            }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
@@ -2217,13 +2370,9 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             .show()
     }
 
-    private fun updateBrandButton() {
-        brandButton.text = brandSettings.studio.ifEmpty { "Sua marca na galeria" }
-    }
-
     private fun chooseFrame() {
         AlertDialog.Builder(this)
-            .setTitle("Moldura de recorte")
+            .setTitle("Guia de recorte na tela")
             .setSingleChoiceItems(Frames.NAMES, frameIndex) { d, which ->
                 frameIndex = which
                 prefs().edit().putInt(KEY_FRAME, which).apply()
@@ -2235,7 +2384,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     }
 
     private fun updateFrameButton() {
-        frameButton.text = "Moldura: ${Frames.ALL[frameIndex].name}"
+        frameButton.text = "Guia na tela: ${Frames.ALL[frameIndex].name}"
     }
 
     // ---- Wi-Fi (FTP) ----
@@ -2458,13 +2607,6 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             addView(ui.row(R.drawable.ic_key, "Inserir chave de ativação", onClick = close { enterKey() }), ui.matchWidth(48, 14))
             addView(ui.row(R.drawable.ic_workspace_premium, if (state is LicenseManager.State.Licensed) "Renovar assinatura" else "Assinar o Revela", onClick = close { openSubscribe() }), ui.matchWidth(48, 8))
             addView(ui.text("Código deste tablet: ${license.deviceCode}", 12f, Palette.TEXT3).apply { setTextIsSelectable(true) }, ui.wrap(10))
-            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Gestos na foto").apply { setPadding(0, dp(24), 0, dp(10)) })
-            for (tip in listOf(
-                "Dois toques: zoom 100% para conferir o foco",
-                "Pinça: amplia · deslizar: troca de foto",
-                "Segurar a foto: vê sem o preset",
-                "Segurar uma miniatura: esconder ou apagar",
-            )) addView(ui.text("•  $tip", 13f, Palette.TEXT2), ui.wrap(6))
             addView(ui.cardTitle(R.drawable.ic_filter_list, "Seleção automática").apply { setPadding(0, dp(24), 0, dp(6)) })
             addView(Switch(this@MainActivity).apply {
                 text = "Separar sozinho as tremidas, de olhos fechados e repetidas"
@@ -2489,8 +2631,11 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 }
             })
             addView(ui.row(R.drawable.ic_auto_awesome, "Trocar para a Revela Cabine (modo convidado)", onClick = close { HomeActivity.switchMode(this@MainActivity) }), ui.matchWidth(48, 22))
-            addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 8))
-            addView(ui.text("Revela ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(14))
+            // Diagnóstico escondido: cinco toques na versão (só para o suporte).
+            var taps = 0
+            addView(ui.text("Revela ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3).apply {
+                setOnClickListener { if (++taps == 5) close { showDiagnostics() }() }
+            }, ui.wrap(14))
         }
         dialog = AlertDialog.Builder(this)
             .setTitle("Ajustes")
@@ -2636,11 +2781,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val ignored = entry?.preset?.ignored.orEmpty()
         presetNote.text = if (ignored.isEmpty()) "" else "Não reproduzido neste app: ${ignored.joinToString(", ")}"
         presetNote.visibility = if (ignored.isEmpty()) View.GONE else View.VISIBLE
-        watermarkButton.text = when {
-            stamp == null && watermark.enabled -> "Marca d'água: sem logo nem texto"
-            stamp == null -> "Marca d'água: desligada"
-            watermark.hasLogo -> "Marca d'água: logo"
-            else -> "Marca d'água: \"${watermark.text.trim()}\""
+        watermarkButton.text = "Marca d'água, galeria e impressão"
+        watermarkLabel = when {
+            stamp == null && watermark.enabled -> "marca d'água sem logo nem texto"
+            stamp == null -> "marca d'água desligada"
+            watermark.hasLogo -> "marca d'água com logo"
+            else -> "marca d'água \"${watermark.text.trim()}\""
         }
         presetStrip.highlight()
         if (lastAmount != library.amount) {
@@ -2885,8 +3031,6 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val inFilter = if (filter == 0) "" else " · $shown no filtro"
         val hiddenText = if (hidden == 0) "" else " · $hidden ${if (hidden == 1) "escondida" else "escondidas"}"
         counter.text = "$n ${if (n == 1) "foto" else "fotos"}$inFilter$hiddenText\nImagens/${PhotoStore.FOLDER}/${shoot.folder}"
-        shareAllButton.text = if (filter == 0) "Compartilhar todas ($shown)" else "Compartilhar as do filtro ($shown)"
-        shareAllButton.isEnabled = shown > 0
         updatePrintButtons()
         updatePhotoInfo()
     }
@@ -3156,6 +3300,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         sessionButton = ui.row(R.drawable.ic_folder, "") { chooseSession() }
         filterButton = ui.row(R.drawable.ic_filter_list, "") { chooseFilter() }
         counter = ui.text("Nenhuma foto ainda", 12f, Palette.TEXT3)
+        eventButton = ui.row(R.drawable.ic_auto_awesome, "") { chooseEventMode() }
+        showCounter = ui.text("", 12f, Palette.TEXT3).apply { visibility = View.GONE }
         page().apply {
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_usb, "Câmera"))
@@ -3163,6 +3309,10 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 addView(connectButton, ui.matchWidth(48, 14))
                 addView(ftpButton, ui.matchWidth(48, 8))
             }, ui.wrap())
+            addView(ui.card().apply {
+                addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Modo evento"))
+                addView(eventButton, ui.matchWidth(48))
+            }, ui.wrap(12))
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_photo_library, "Sessão"))
                 addView(sessionButton, ui.matchWidth(48))
@@ -3199,8 +3349,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         presetNote = ui.text("", 12f, Palette.TEXT3)
         editPanelButton = ui.row(R.drawable.ic_tune, "Luz e cor", chevron = false) { toggleEditor() }
         cropPanelButton = ui.row(R.drawable.ic_crop, "Recortar", chevron = false) { openCrop() }
-        watermarkButton = ui.row(R.drawable.ic_branding_watermark, "Marca d'água: desligada") { editWatermark() }
-        frameButton = ui.row(R.drawable.ic_crop, "Moldura: Nenhuma") { chooseFrame() }
+        watermarkButton = ui.row(R.drawable.ic_branding_watermark, "Sua marca") { chooseBrand() }
+        frameButton = ui.row(R.drawable.ic_crop, "Guia na tela: Nenhuma") { chooseFrame() }
         page().apply {
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Preset do Lightroom"))
@@ -3226,25 +3376,20 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                     addView(editPanelButton, LinearLayout.LayoutParams(0, dp(48), 1f))
                     addView(cropPanelButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8) })
                 })
+                addView(frameButton, ui.matchWidth(48, 8))
             }, ui.wrap(12))
             addView(ui.card().apply {
-                addView(ui.cardTitle(R.drawable.ic_branding_watermark, "Assinatura visual"))
+                addView(ui.cardTitle(R.drawable.ic_branding_watermark, "Sua marca"))
                 addView(watermarkButton, ui.matchWidth(48))
-                addView(frameButton, ui.matchWidth(48, 8))
             }, ui.wrap(12))
         }
 
         // Aba Entregar
         shareButton = ui.primary(R.drawable.ic_share, "Compartilhar esta foto") { current?.let { share(listOf(it)) } }
         shareButton.isEnabled = false
-        shareAllButton = ui.row(R.drawable.ic_photo_library, "Compartilhar todas (0)", chevron = false) { share(visiblePhotos()) }
-        shareAllButton.isEnabled = false
-        qrButton = ui.row(R.drawable.ic_qr_code_2, "QR code para o cliente") { showQr() }
-        slideshowButton = ui.row(R.drawable.ic_tv, "Slideshow para TV") { showSlideshow() }
-        brandButton = ui.row(R.drawable.ic_storefront, "Sua marca na galeria") { editBrand() }
+        qrButton = ui.primary(R.drawable.ic_fullscreen, "Mostrar ao cliente") { chooseShow() }
         printButton = ui.row(R.drawable.ic_print, "Imprimir esta foto", chevron = false) { current?.let { printPhotos(listOf(it)) } }
         printFavoritesButton = ui.row(R.drawable.ic_favorite, "Imprimir favoritas", chevron = false) { printPhotos(favoritesToPrint()) }
-        printFrameButton = ui.row(R.drawable.ic_crop, "Moldura da impressão") { editPrintFrame() }
         printCounter = ui.text("", 12f, Palette.TEXT3)
         salesCounter = ui.text("", 12f, Palette.TEXT3)
         liveCounter = ui.text("", 12f, Palette.TEXT3)
@@ -3252,12 +3397,10 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_share, "Enviar"))
                 addView(shareButton, ui.matchWidth(50))
-                addView(shareAllButton, ui.matchWidth(48, 8))
             }, ui.wrap())
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_upload_file, "Upload em tempo real"))
-                addView(ui.row(R.drawable.ic_upload_file, "Fotop") { editLive(LiveTarget.FOTOP) }, ui.matchWidth(48))
-                addView(ui.row(R.drawable.ic_upload_file, "Banlek") { editLive(LiveTarget.BANLEK) }, ui.matchWidth(48, 8))
+                addView(ui.row(R.drawable.ic_upload_file, "Fotop e Banlek") { chooseLive() }, ui.matchWidth(48))
                 addView(liveCounter, ui.wrap(10))
             }, ui.wrap(12))
             addView(ui.card().apply {
@@ -3270,16 +3413,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 addView(ui.cardTitle(R.drawable.ic_print, "Imprimir (Canon Selphy)"))
                 addView(printButton, ui.matchWidth(48))
                 addView(printFavoritesButton, ui.matchWidth(48, 8))
-                addView(printFrameButton, ui.matchWidth(48, 8))
                 addView(printCounter, ui.wrap(10))
             }, ui.wrap(12))
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Mostrar ao cliente"))
-                addView(ui.primary(R.drawable.ic_fullscreen, "Exibir no tablet (tela cheia)") { choosePresentation() }, ui.matchWidth(48))
-                addView(qrButton, ui.matchWidth(48, 8))
-                addView(slideshowButton, ui.matchWidth(48, 8))
-                addView(ui.row(R.drawable.ic_fullscreen, "Modo cliente (tela cheia)") { setClientMode(true) }, ui.matchWidth(48, 8))
-                addView(brandButton, ui.matchWidth(48, 8))
+                addView(qrButton, ui.matchWidth(48))
+                addView(showCounter, ui.wrap(10))
             }, ui.wrap(12))
         }
 
@@ -3393,6 +3532,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val FILTER_GOOD = 5
         const val FILTER_REJECTED = 6
         const val KEY_AUTO_SELECT = "autoSelect"
+        const val KEY_EVENT_MODE = "eventMode"
+        const val KEY_TIPS_SHOWN = "tipsShown"
         const val KEY_SHOW_GOOD = "showOnlyGood"
         const val MUTED = Palette.TEXT2
         const val THUMB_H = 64

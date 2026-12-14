@@ -123,7 +123,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private lateinit var qrOverlay: FrameLayout
 
     /** Links do QR: o tablet serve cada foto na rede local, com um código por foto. */
-    private val links by lazy { PhotoLinkServer { printFrame.title } }
+    private val links by lazy { GalleryServer(GalleryServer.linksOnly { printFrame.title }) }
     private val published = HashMap<Uri, String>()
     private val hideQrLater = Runnable { hideQr() }
 
@@ -693,7 +693,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             val id = published.getOrPut(uri) {
                 links.publish("${shot.name.substringBeforeLast('.')}.jpg") { PhotoStore.readBytes(this, uri) }
             }
-            val url = links.url(id)
+            val url = links.linkUrl(id)
             if (url == null) {
                 Toast.makeText(this, "O tablet não está em nenhuma rede. Ligue o Wi-Fi ou o roteador (ponto de acesso) do tablet.", Toast.LENGTH_LONG).show()
                 return@save
@@ -724,7 +724,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             if (wifi.isNotEmpty()) {
-                addView(step("1", "Conecte no Wi-Fi", "Rede \"$wifi\"", PhotoLinkServer.wifiQr(wifi, guestWifiPassword)))
+                addView(step("1", "Conecte no Wi-Fi", "Rede \"$wifi\"", GalleryServer.wifiQr(wifi, guestWifiPassword)))
                 addView(View(this@CabineActivity), LinearLayout.LayoutParams(dp(56), dp(40)))
             }
             addView(step(if (wifi.isNotEmpty()) "2" else null, "Baixe a sua foto", "Abra o link e toque em Baixar a foto.", url))

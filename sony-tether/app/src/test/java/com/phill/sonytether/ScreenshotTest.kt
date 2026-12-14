@@ -119,6 +119,12 @@ class ScreenshotTest {
         save(settings.window!!.decorView, "7-ajustes")
         settings.dismiss()
 
+        call(activity, "chooseEventMode")
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val event = ShadowDialog.getLatestDialog() as AlertDialog
+        save(event.window!!.decorView, "14-modo-evento")
+        event.dismiss()
+
         // Vendas: selo na foto impressa e a tela de cobrança no Pix.
         SalesSettings(activity).apply {
             whatsapp = "61 99876-5432"

@@ -14,8 +14,9 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Páginas servidas pelo próprio tablet na rede Wi-Fi (ou no ponto de acesso dele), sem internet:
- * a galeria do cliente, aberta pelo QR code, e o slideshow para uma TV ou notebook. O endereço
- * leva um código aleatório para quem está na mesma rede não ver as fotos só por adivinhar.
+ * a galeria do cliente, aberta pelo QR code, o slideshow para uma TV ou notebook e o link de uma
+ * foto só (o QR da Revela Cabine). Os endereços levam um código aleatório para quem está na mesma
+ * rede não ver as fotos só por adivinhar.
  */
 class GalleryServer(private val source: Source) {
 
@@ -44,6 +45,23 @@ class GalleryServer(private val source: Source) {
         /** Logo em PNG, se houver. */
         fun logo(): ByteArray?
     }
+
+    /** Uma foto publicada sozinha (link /f/<código>): o nome do arquivo e quem lê os bytes (pode demorar). */
+    private class Link(val fileName: String, val load: () -> ByteArray?)
+
+    private val links = object : LinkedHashMap<String, Link>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Link>?) = size > MAX_LINKS
+    }
+
+    /** Publica uma foto sozinha e devolve o código do link ("/f/<código>"). */
+    fun publish(fileName: String, load: () -> ByteArray?): String {
+        val id = (1..10).map { ALPHABET[random.nextInt(ALPHABET.length)] }.joinToString("")
+        synchronized(links) { links[id] = Link(fileName, load) }
+        return id
+    }
+
+    /** Endereço do link de uma foto para o QR, ou null se o tablet não estiver em nenhuma rede local. */
+    fun linkUrl(id: String, host: String? = localAddress()): String? = host?.let { "http://$it:$port/f/$id" }
 
     private val token = (1..12).map { ALPHABET[random.nextInt(ALPHABET.length)] }.joinToString("")
     private var socket: ServerSocket? = null
@@ -98,6 +116,7 @@ class GalleryServer(private val source: Source) {
         val path = parts.getOrNull(1)?.substringBefore('?') ?: "/"
         val query = parts.getOrNull(1)?.substringAfter('?', "") ?: ""
         val out = s.getOutputStream()
+        if (path.startsWith("/f/")) return link(out, path.removePrefix("/f/"), head, query.contains("dl=1"))
         val prefix = this.path
         if (!path.startsWith(prefix)) return send(out, 404, "text/plain", "Não encontrado".toByteArray(), head)
         val rest = path.removePrefix(prefix)
@@ -113,6 +132,35 @@ class GalleryServer(private val source: Source) {
             rest.startsWith("photo/") -> image(out, rest.removePrefix("photo/"), head, query.contains("dl=1")) { source.photo(it) }
             else -> send(out, 404, "text/plain", "Não encontrado".toByteArray(), head)
         }
+    }
+
+    private fun link(out: OutputStream, rest: String, head: Boolean, download: Boolean) {
+        val item = synchronized(links) { links[rest.substringBefore('.')] }
+            ?: return send(out, 404, "text/plain; charset=utf-8", "Foto indisponível".toByteArray(), head)
+        if (rest.endsWith(".jpg")) {
+            val data = item.load() ?: return send(out, 404, "text/plain; charset=utf-8", "Foto indisponível".toByteArray(), head)
+            val disposition = if (download) "attachment" else "inline"
+            return send(out, 200, "image/jpeg", data, head, "Content-Disposition: $disposition; filename=\"${item.fileName}\"\r\n")
+        }
+        send(out, 200, "text/html; charset=utf-8", linkPage(rest, item).toByteArray(), head)
+    }
+
+    private fun linkPage(id: String, item: Link): String {
+        val heading = escape(source.galleryTitle.ifBlank { "Sua foto" })
+        return """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>$heading</title>
+<style>
+body{margin:0;background:#0d0d10;color:#f2f2f5;font-family:-apple-system,Roboto,sans-serif;text-align:center}
+h1{font-size:20px;margin:20px 16px 12px;color:#e9b45a}
+img{display:block;max-width:100%;max-height:72vh;margin:0 auto;border-radius:12px}
+a.b{display:block;margin:18px 16px 8px;padding:16px;border-radius:14px;background:#e9b45a;color:#16130d;font-weight:700;font-size:18px;text-decoration:none}
+p{color:#a1a1ad;font-size:14px;margin:8px 20px 28px}
+</style></head><body>
+<h1>$heading</h1>
+<img src="/f/$id.jpg" alt="Sua foto">
+<a class="b" href="/f/$id.jpg?dl=1" download="${escape(item.fileName)}">Baixar a foto</a>
+<p>No iPhone: toque e segure a foto e escolha <b>Salvar na Fotos</b>.</p>
+</body></html>"""
     }
 
     private fun image(out: OutputStream, id: String, head: Boolean, download: Boolean?, load: (Int) -> ByteArray?) {
@@ -305,6 +353,7 @@ poll();setInterval(poll,4000);restart();
     companion object {
         private val PORTS = 8080..8089
         private const val MAX_HEADERS = 100
+        private const val MAX_LINKS = 2000
 
         /**
          * O endereço leva o código da galeria: sem Referer ele não vaza para o Instagram ou o
@@ -314,6 +363,24 @@ poll();setInterval(poll,4000);restart();
             "X-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\n"
         private const val ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
         private val random = SecureRandom()
+
+        /** Só os links de foto (Revela Cabine): sem galeria nem slideshow. */
+        fun linksOnly(title: () -> String) = object : Source {
+            override val galleryTitle get() = title()
+            override val brand = Brand("", "", "", false)
+            override fun items() = emptyList<Pair<Int, String>>()
+            override fun slideshowItems() = emptyList<Int>()
+            override fun photo(number: Int): ByteArray? = null
+            override fun thumbnail(number: Int): ByteArray? = null
+            override fun screen(number: Int): ByteArray? = null
+            override fun logo(): ByteArray? = null
+        }
+
+        /** Texto do QR que conecta o celular no Wi-Fi (padrão lido pela câmera do Android e do iPhone). */
+        fun wifiQr(ssid: String, password: String): String {
+            fun esc(v: String) = v.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace(":", "\\:").replace("\"", "\\\"")
+            return if (password.isEmpty()) "WIFI:T:nopass;S:${esc(ssid)};;" else "WIFI:T:WPA;S:${esc(ssid)};P:${esc(password)};;"
+        }
 
         /** IPv4 do Wi-Fi ou do ponto de acesso; ignora dados móveis e VPN. */
         fun localAddress(): String? {
