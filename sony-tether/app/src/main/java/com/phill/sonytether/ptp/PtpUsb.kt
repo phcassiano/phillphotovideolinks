@@ -26,6 +26,10 @@ object Ptp {
     const val OC_CLOSE_SESSION = 0x1003
     const val OC_GET_OBJECT_INFO = 0x1008
     const val OC_GET_OBJECT = 0x1009
+    const val OC_GET_DEVICE_PROP_VALUE = 0x1015
+
+    /** Nível da bateria (padrão PTP), de 0 a 100. */
+    const val PROP_BATTERY_LEVEL = 0x5001
 
     const val RC_OK = 0x2001
     const val RC_DEVICE_BUSY = 0x2019
@@ -67,6 +71,8 @@ class PtpDeviceInfo(
     val version: String,
     val operations: Set<Int>,
     val events: Set<Int>,
+    /** Propriedades que ela informa (bateria, por exemplo). */
+    val properties: Set<Int> = emptySet(),
 ) {
     fun supports(op: Int) = op in operations
 
@@ -80,13 +86,13 @@ class PtpDeviceInfo(
             r.u16() // modo funcional
             val ops = r.u16Array().toSet()
             val events = r.u16Array().toSet()
-            r.u16Array() // propriedades
+            val props = r.u16Array().toSet()
             r.u16Array() // formatos de captura
             r.u16Array() // formatos de imagem
             val manufacturer = r.string()
             val model = r.string()
             val version = runCatching { r.string() }.getOrDefault("")
-            return PtpDeviceInfo(vendor, manufacturer, model, version, ops, events)
+            return PtpDeviceInfo(vendor, manufacturer, model, version, ops, events, props)
         }
     }
 }
@@ -113,16 +119,27 @@ class PtpObjectInfo(val format: Int, val size: Long, val name: String) {
  * PTP sobre USB (classe Still Image): comando, fase de dados opcional e resposta,
  * uma transação por vez. Só deve ser usado por uma única thread.
  */
-class PtpUsb(private val connection: UsbDeviceConnection, private val iface: UsbInterface) {
+/** O cabo USB visto pelo PTP: as três portas da câmera e os pedidos de controle. Trocável nos testes. */
+interface UsbPort {
+    /** Porta de dados vinda da câmera; devolve bytes lidos, ou negativo se falhou. */
+    fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int
+    fun write(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int
+    val outPacketSize: Int
+    val hasEvents: Boolean
+    fun readEvent(buffer: ByteArray, timeoutMs: Int): Int
+    fun clearHaltIn(): Int
+    fun clearHaltOut(): Int
 
+    /** Pedido de classe PTP para a interface (reset 0x66, status 0x67). */
+    fun classRequest(requestType: Int, request: Int, buffer: ByteArray?, length: Int): Int
+    fun close()
+}
+
+/** A porta de verdade: interface PTP de uma câmera no Android. */
+class AndroidUsbPort(private val connection: UsbDeviceConnection, private val iface: UsbInterface) : UsbPort {
     private val bulkIn: UsbEndpoint
     private val bulkOut: UsbEndpoint
-
-    /** Porta de eventos (interrupção); nem toda câmera tem. */
     private val interruptIn: UsbEndpoint?
-    private val eventBuffer = ByteArray(64)
-    private val chunk = ByteArray(CHUNK)
-    private var transactionId = 0
 
     init {
         var inEp: UsbEndpoint? = null
@@ -140,6 +157,35 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         if (!connection.claimInterface(iface, true)) throw PtpException("Não foi possível assumir a interface USB")
     }
 
+    override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int) = connection.bulkTransfer(bulkIn, buffer, offset, length, timeoutMs)
+    override fun write(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int) = connection.bulkTransfer(bulkOut, buffer, offset, length, timeoutMs)
+    override val outPacketSize get() = bulkOut.maxPacketSize
+    override val hasEvents get() = interruptIn != null
+    override fun readEvent(buffer: ByteArray, timeoutMs: Int) = interruptIn?.let { connection.bulkTransfer(it, buffer, buffer.size, timeoutMs) } ?: -1
+    override fun clearHaltIn() = clearHalt(bulkIn)
+    override fun clearHaltOut() = clearHalt(bulkOut)
+    override fun classRequest(requestType: Int, request: Int, buffer: ByteArray?, length: Int) =
+        connection.controlTransfer(requestType, request, 0, iface.id, buffer, length, 1000)
+
+    private fun clearHalt(ep: UsbEndpoint) = connection.controlTransfer(0x02, 0x01, 0, ep.address, null, 0, 1000)
+
+    override fun close() {
+        runCatching { connection.releaseInterface(iface) }
+        connection.close()
+    }
+}
+
+/**
+ * PTP sobre USB (classe Still Image): comando, fase de dados opcional e resposta,
+ * uma transação por vez. Só deve ser usado por uma única thread.
+ */
+class PtpUsb(private val port: UsbPort) {
+    constructor(connection: UsbDeviceConnection, iface: UsbInterface) : this(AndroidUsbPort(connection, iface))
+
+    private val eventBuffer = ByteArray(64)
+    private val chunk = ByteArray(CHUNK)
+    private var transactionId = 0
+
     /** A próxima transação abre a sessão: pelo padrão PTP, ela usa o número 0. */
     fun restartTransactionIds() {
         transactionId = -1
@@ -150,12 +196,12 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
      * e descarte de dados velhos que a câmera ainda tinha para mandar.
      */
     fun recover() {
-        val reset = connection.controlTransfer(0x21, REQ_DEVICE_RESET, 0, iface.id, null, 0, 1000)
-        val haltOut = clearHalt(bulkOut)
-        val haltIn = clearHalt(bulkIn)
+        val reset = port.classRequest(0x21, REQ_DEVICE_RESET, null, 0)
+        val haltOut = port.clearHaltOut()
+        val haltIn = port.clearHaltIn()
         var drained = 0
         for (i in 0 until 8) {
-            val n = connection.bulkTransfer(bulkIn, chunk, chunk.size, 200)
+            val n = port.read(chunk, 0, chunk.size, 200)
             if (n <= 0) break
             drained += n
         }
@@ -167,11 +213,11 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
      * ocupada), sem reiniciar a câmera: o reinício a deixa minutos sem responder.
      */
     fun clearStall(): String {
-        val haltOut = clearHalt(bulkOut)
-        val haltIn = clearHalt(bulkIn)
+        val haltOut = port.clearHaltOut()
+        val haltIn = port.clearHaltIn()
         var drained = 0
         for (i in 0 until 4) {
-            val n = connection.bulkTransfer(bulkIn, chunk, chunk.size, 150)
+            val n = port.read(chunk, 0, chunk.size, 150)
             if (n <= 0) break
             drained += n
         }
@@ -181,13 +227,10 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
     /** Status do dispositivo (pedido de classe PTP 0x67): "0x2001" quando está pronto. */
     fun deviceStatus(): String {
         val buf = ByteArray(32)
-        val n = connection.controlTransfer(0xA1, REQ_GET_DEVICE_STATUS, 0, iface.id, buf, buf.size, 1000)
+        val n = port.classRequest(0xA1, REQ_GET_DEVICE_STATUS, buf, buf.size)
         if (n < 4) return "indisponível ($n)"
         return "0x%04X".format((buf[2].toInt() and 0xFF) or ((buf[3].toInt() and 0xFF) shl 8))
     }
-
-    private fun clearHalt(ep: UsbEndpoint) =
-        connection.controlTransfer(0x02, REQ_CLEAR_FEATURE, FEATURE_ENDPOINT_HALT, ep.address, null, 0, 1000)
 
     fun transaction(
         op: Int,
@@ -213,32 +256,47 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         if (dataOut != null) write(container(TYPE_DATA, op, tid, IntArray(0), dataOut), timeoutMs, "dados")
 
         var data = EMPTY
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        var stalls = 0
         while (true) {
             val n = readContainerStart(timeoutMs)
+            if (n == STALLED) {
+                // A7 III logo depois de uma foto: a porta de entrada trava por um instante, mas a
+                // resposta desta mesma transação vem depois. Mandar outro comando agora só pioraria:
+                // a câmera recusa comandos novos até entregar esta resposta. Destrava e espera por ela.
+                if (++stalls > MAX_STALLS || SystemClock.elapsedRealtime() > deadline) {
+                    throw PtpException("A câmera não respondeu pelo USB ($stalls travadas)")
+                }
+                port.clearHaltIn()
+                Thread.sleep(STALL_WAIT_MS)
+                continue
+            }
             val header = ByteBuffer.wrap(chunk, 0, n).order(ByteOrder.LITTLE_ENDIAN)
             val length = header.int.toLong() and 0xFFFFFFFFL
             val type = header.short.toInt() and 0xFFFF
             val code = header.short.toInt() and 0xFFFF
             val containerTid = header.int
             when (type) {
-                TYPE_DATA -> data = readData(length, n, timeoutMs)
+                // Dados atrasados de outra transação são lidos e descartados (senão travam a porta).
+                TYPE_DATA -> readData(length, n, timeoutMs).let { if (containerTid == tid) data = it }
                 TYPE_RESPONSE -> {
                     val count = ((minOf(length, n.toLong()) - HEADER) / 4).toInt().coerceIn(0, 5)
                     val responseParams = IntArray(count) { header.int }
                     // Uma resposta atrasada de outra transação é descartada.
                     if (containerTid != tid) continue
+                    if (stalls > 0) DiagLog.add("0x%04X tid=%d: resposta atrasada recebida depois de %d travada(s)".format(op, tid, stalls))
                     return PtpResponse(code, responseParams, data)
                 }
             }
         }
     }
 
-    val hasEvents get() = interruptIn != null
+    val hasEvents get() = port.hasEvents
 
     /** Próximo evento da câmera, ou null se nada chegou em [timeoutMs]. */
     fun readEvent(timeoutMs: Int): PtpEvent? {
-        val ep = interruptIn ?: return null
-        val n = connection.bulkTransfer(ep, eventBuffer, eventBuffer.size, timeoutMs)
+        if (!port.hasEvents) return null
+        val n = port.readEvent(eventBuffer, timeoutMs)
         if (n < HEADER) return null
         val b = ByteBuffer.wrap(eventBuffer, 0, n).order(ByteOrder.LITTLE_ENDIAN)
         val length = b.int
@@ -252,17 +310,17 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         return event
     }
 
-    fun close() {
-        runCatching { connection.releaseInterface(iface) }
-        connection.close()
-    }
+    fun close() = port.close()
 
+    /** Tamanho do começo do próximo pacote, ou [STALLED] se a porta recusou na hora (câmera ocupada). */
     private fun readContainerStart(timeoutMs: Int): Int {
         // Pacotes vazios (fim de uma fase de dados com tamanho múltiplo do pacote USB) são pulados.
         repeat(4) {
             val started = SystemClock.elapsedRealtime()
-            val n = connection.bulkTransfer(bulkIn, chunk, chunk.size, timeoutMs)
-            if (n < 0) throw PtpException("A câmera não respondeu pelo USB (${SystemClock.elapsedRealtime() - started} ms)")
+            val n = port.read(chunk, 0, chunk.size, timeoutMs)
+            val took = SystemClock.elapsedRealtime() - started
+            if (n < 0 && took < timeoutMs / 2) return STALLED
+            if (n < 0) throw PtpException("A câmera não respondeu pelo USB ($took ms)")
             if (n >= HEADER) return n
             if (n > 0) throw PtpException("Pacote USB inválido ($n bytes)")
         }
@@ -278,7 +336,7 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         var got = first
         var emptyReads = 0
         while (got < size) {
-            val n = connection.bulkTransfer(bulkIn, out, got, minOf(CHUNK, size - got), timeoutMs)
+            val n = port.read(out, got, minOf(CHUNK, size - got), timeoutMs)
             if (n < 0) throw PtpException("A transferência pelo USB foi interrompida")
             if (n == 0 && ++emptyReads > 4) throw PtpException("A câmera parou de enviar dados")
             got += n
@@ -290,13 +348,13 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         var offset = 0
         while (offset < bytes.size) {
             val started = SystemClock.elapsedRealtime()
-            val n = connection.bulkTransfer(bulkOut, bytes, offset, minOf(CHUNK, bytes.size - offset), timeoutMs)
+            val n = port.write(bytes, offset, minOf(CHUNK, bytes.size - offset), timeoutMs)
             // Perto do tempo limite = a câmera não aceitou; bem rápido = a porta USB está travada.
             if (n < 0) throw PtpException("A câmera não aceitou o $what pelo USB (${SystemClock.elapsedRealtime() - started} ms)")
             offset += n
         }
         // Pacote vazio para fechar a transferência quando ela cai exatamente no limite do pacote USB.
-        if (bytes.size % bulkOut.maxPacketSize == 0) connection.bulkTransfer(bulkOut, bytes, 0, 0, timeoutMs)
+        if (bytes.size % port.outPacketSize == 0) port.write(bytes, 0, 0, timeoutMs)
     }
 
     private fun container(type: Int, op: Int, tid: Int, params: IntArray, payload: ByteArray?): ByteArray {
@@ -315,14 +373,17 @@ class PtpUsb(private val connection: UsbDeviceConnection, private val iface: Usb
         const val HEADER = 12
         const val CHUNK = 256 * 1024
         const val TIMEOUT_MS = 5000
+
+        /** Recusa rápida na leitura: espera e tenta de novo a mesma resposta, até o tempo limite. */
+        const val STALLED = -1
+        const val MAX_STALLS = 20
+        const val STALL_WAIT_MS = 150L
         const val TYPE_COMMAND = 1
         const val TYPE_DATA = 2
         const val TYPE_RESPONSE = 3
         const val TYPE_EVENT = 4
         /** Leituras periódicas (Sony, Canon, Nikon): quando dão certo, ficam fora do registro. */
         val QUIET = setOf(0x9209, 0x9116, 0x90C7, 0x941C)
-        const val REQ_CLEAR_FEATURE = 0x01
-        const val FEATURE_ENDPOINT_HALT = 0
         const val REQ_DEVICE_RESET = 0x66
         const val REQ_GET_DEVICE_STATUS = 0x67
         val EMPTY = ByteArray(0)

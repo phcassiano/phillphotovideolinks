@@ -5,6 +5,8 @@
 
     <!-- Galeria do cliente: o tablet serve as fotos na rede Wi-Fi local (sem internet) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Avisar quando o upload em tempo real está ligado e o tablet fica sem internet. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Para achar o app de envio da Fotop ou da Banlek no tablet (upload em tempo real). -->
     <queries>

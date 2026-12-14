@@ -31,6 +31,9 @@ class CameraSession(
         /** Foto recebida e salva como veio da câmera ([original] é null se não deu para salvar). */
         fun onShot(target: ShotTarget, data: ByteArray, original: Uri?)
         fun onDisconnected(session: CameraSession, reason: String?)
+
+        /** Bateria da câmera em %, quando ela informa (a cada minuto). */
+        fun onBattery(percent: Int) {}
     }
 
     @Volatile
@@ -82,8 +85,15 @@ class CameraSession(
     }
 
     private fun loop(camera: CameraDriver) {
+        var batteryAt = 0L
         while (running) {
             Thread.sleep(POLL_MS)
+            if (System.currentTimeMillis() - batteryAt > BATTERY_MS) {
+                batteryAt = System.currentTimeMillis()
+                // Só uma leitura: se a câmera não informar, nada muda (e a conexão segue).
+                val level = runCatching { camera.battery() }.onFailure { DiagLog.add("bateria: não deu para ler (${it.message})") }.getOrNull()
+                if (level != null) ui { listener.onBattery(level) }
+            }
             for (shot in camera.poll()) {
                 if (!running) break
                 val to = target(shot.name)
@@ -101,5 +111,6 @@ class CameraSession(
     private companion object {
         const val CONNECT_ATTEMPTS = 3
         const val POLL_MS = 400L
+        const val BATTERY_MS = 60_000L
     }
 }

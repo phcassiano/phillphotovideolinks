@@ -71,6 +71,28 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private lateinit var brandSettings: BrandSettings
     private lateinit var license: LicenseManager
     private lateinit var licenseBanner: TextView
+    private lateinit var alertBanner: TextView
+    private lateinit var eventStatus: TextView
+
+    // ---- Avisos do evento ----
+    private var cameraBattery: Int? = null
+    private var photoBytes = Alerts.DEFAULT_PHOTO_BYTES
+    private var alerts: List<Alerts.Alert> = emptyList()
+    private val alertTick = object : Runnable {
+        override fun run() {
+            refreshAlerts()
+            main.postDelayed(this, ALERT_TICK_MS)
+        }
+    }
+    private val networkWatch = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) { main.post { refreshAlerts() } }
+        override fun onLost(network: android.net.Network) { main.post { refreshAlerts() } }
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) { main.post { refreshAlerts() } }
+    }
+
+    /** Fila do upload em tempo real: fotos esperando a vez e as que deram problema nesta execução. */
+    private val livePending = LiveTarget.values().associateWith { java.util.concurrent.atomic.AtomicInteger() }
+    private val liveFailed = LiveTarget.values().associateWith { java.util.concurrent.atomic.AtomicInteger() }
     private lateinit var presetStrip: PresetStrip
     private var camera: CameraSession? = null
     private val main = Handler(Looper.getMainLooper())
@@ -258,6 +280,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         // Modo evento continua de onde parou (a galeria só sobe se o tablet já estiver numa rede).
         if (eventMode && eventWants("gallery") && license.state().active && GalleryServer.localAddress() != null) startServer()
         updateEventButton()
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkWatch) }
+        main.post(alertTick)
         if (license.state().active) main.postDelayed({ if (!isDestroyed) showTipsOnce() }, 800)
         if (!handleUsbIntent(intent)) tryReconnect()
     }
@@ -295,6 +319,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         presentation?.stop()
         unregisterReceiver(usbReceiver)
         main.removeCallbacks(reconnect)
+        main.removeCallbacks(alertTick)
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(networkWatch) }
         camera?.shutdown()
         server?.stop()
         ftp?.stop()
@@ -413,7 +439,16 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         if (shoot.photos.isEmpty()) hint.text = "Pronto. Dispare na câmera para ver a primeira foto."
     }
 
+    override fun onBattery(percent: Int) {
+        if (cameraBattery == null) DiagLog.add("bateria da câmera: $percent%")
+        cameraBattery = percent
+        refreshAlerts()
+    }
+
     override fun onShot(target: ShotTarget, data: ByteArray, original: Uri?) {
+        // Média móvel do tamanho das fotos, para estimar quantas ainda cabem no tablet.
+        photoBytes = (photoBytes * 3 + data.size) / 4
+        refreshAlerts()
         val s = target.session
         // No modo RAW+JPEG chegam dois arquivos da mesma foto, com o mesmo número: fica um só, de preferência o JPEG.
         val twin = s.photos.lastOrNull { it.number == target.number }
@@ -445,6 +480,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     override fun onDisconnected(session: CameraSession, reason: String?) {
         if (session !== camera) return
         camera = null
+        cameraBattery = null
+        refreshAlerts()
         setLink(if (reason != null) LINK_ERROR else LINK_OFF)
         if (reason != null) {
             val delay = retryLater()
@@ -702,6 +739,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val sent = shoot.photos.sumOf { it.printed }
         showOnly(salesCounter, salesSummary().takeUnless { it.startsWith("Nenhuma") })
         showOnly(liveCounter, liveSummary())
+        showOnly(eventStatus, liveSummary())
         updateEventButton()
         showOnly(printCounter, if (sent == 0) null else "$sent ${if (sent == 1) "impressão" else "impressões"} nesta sessão" +
             if (printFrame.viaSelphyApp) " · pelo app SELPHY" else " · pela impressão do Android")
@@ -784,8 +822,44 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val settings = live.getValue(target)
         val copies = shoot.photos.filter { !it.deleted }.mapNotNull { settings.copy(it)?.let { c -> it to c } }
         val stale = copies.count { (p, c) -> c.with != saleLook(p).signature }
-        val state = if (settings.auto) "ligado" else "desligado"
-        return "${target.title}: $state · ${copies.size} desta sessão na pasta" + if (stale > 0) " ($stale com o visual antigo)" else ""
+        val waiting = livePending.getValue(target).get()
+        val failed = liveFailed.getValue(target).get()
+        return buildString {
+            append("${target.title}: ${if (settings.auto) "ligado" else "desligado"} · ${copies.size} na pasta")
+            if (waiting > 0) append(" · $waiting na fila")
+            if (failed > 0) append(" · $failed com problema")
+            if (stale > 0) append(" · $stale com o visual antigo")
+            if (settings.auto && alerts.any { it.key == "internet" }) append(" · sem internet")
+        }
+    }
+
+    /** Recalcula os avisos; um aviso novo também aparece numa mensagem rápida. */
+    private fun refreshAlerts() {
+        if (!::alertBanner.isInitialized || isDestroyed) return
+        val battery = Alerts.tabletBattery(this)
+        val uploading = LiveTarget.values().filter { live.getValue(it).auto }.map { it.title }
+        val now = listOfNotNull(
+            Alerts.storage(Alerts.freeBytes(), photoBytes),
+            Alerts.cameraBattery(cameraBattery),
+            Alerts.tabletBattery(battery?.first, battery?.second ?: true),
+            Alerts.internet(Alerts.online(this), uploading),
+        )
+        val fresh = now.filter { a -> alerts.none { it.key == a.key } }
+        val internetChanged = (now.any { it.key == "internet" }) != (alerts.any { it.key == "internet" })
+        alerts = now
+        alertBanner.visibility = if (now.isEmpty()) View.GONE else View.VISIBLE
+        alertBanner.text = "⚠  " + now.joinToString(" · ") { it.short } + "  ›"
+        fresh.firstOrNull()?.let { Toast.makeText(this, "${it.short}. ${it.detail}", Toast.LENGTH_LONG).show() }
+        if (internetChanged) updatePrintButtons()
+    }
+
+    private fun showAlerts() {
+        if (alerts.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("Avisos")
+            .setMessage(alerts.joinToString("\n\n") { "${it.short}\n${it.detail}" })
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     /** Só as plataformas em uso (ligadas ou com fotos na pasta); null se nenhuma. */
@@ -839,10 +913,14 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val s = shoot
         val settings = live.getValue(target)
         if (announce) setStatus("${target.title}: preparando ${list.size} foto(s)…")
+        val pending = livePending.getValue(target)
+        pending.addAndGet(list.size)
+        updatePrintButtons()
         processor.execute {
             var done = 0
             var failed = 0
             list.forEachIndexed { i, photo ->
+              try {
                 if (photo.deleted) return@forEachIndexed
                 val look = saleLook(photo, base)
                 val round = settings.round
@@ -876,7 +954,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                     DiagLog.add("${target.id}: ${photo.name} falhou (${e.javaClass.simpleName}: ${e.message})")
                     System.gc()
                 }
+              } finally {
+                pending.decrementAndGet()
+                main.post { updatePrintButtons() }
+              }
             }
+            if (failed > 0) liveFailed.getValue(target).addAndGet(failed)
             main.post {
                 sessions.save(s)
                 updatePrintButtons()
@@ -3231,6 +3314,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        alertBanner = ui.text("", 12f, Palette.RED, bold = true).apply {
+            background = ui.ripple(ui.rounded(0x1AFF6B6B, 10, 0x55FF6B6B), 10)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            visibility = View.GONE
+            setOnClickListener { showAlerts() }
+        }
         licenseBanner = ui.text("", 12f, Palette.GOLD, bold = true).apply {
             background = ui.ripple(ui.rounded(0x14E9B45A, 10, 0x40E9B45A), 10)
             setPadding(dp(12), dp(9), dp(12), dp(9))
@@ -3269,6 +3358,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 setOnClickListener { selectTab(TAB_CAPTURE) }
             }, ui.matchWidth(44, 14))
             addView(licenseBanner, ui.wrap(8))
+            addView(alertBanner, ui.wrap(8))
             // Abas: o que se faz em cada momento do ensaio.
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -3301,6 +3391,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         filterButton = ui.row(R.drawable.ic_filter_list, "") { chooseFilter() }
         counter = ui.text("Nenhuma foto ainda", 12f, Palette.TEXT3)
         eventButton = ui.row(R.drawable.ic_auto_awesome, "") { chooseEventMode() }
+        eventStatus = ui.text("", 12f, Palette.TEXT3).apply { visibility = View.GONE }
         showCounter = ui.text("", 12f, Palette.TEXT3).apply { visibility = View.GONE }
         page().apply {
             addView(ui.card().apply {
@@ -3312,6 +3403,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Modo evento"))
                 addView(eventButton, ui.matchWidth(48))
+                addView(eventStatus, ui.wrap(10))
             }, ui.wrap(12))
             addView(ui.card().apply {
                 addView(ui.cardTitle(R.drawable.ic_photo_library, "Sessão"))
@@ -3533,6 +3625,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val FILTER_REJECTED = 6
         const val KEY_AUTO_SELECT = "autoSelect"
         const val KEY_EVENT_MODE = "eventMode"
+        const val ALERT_TICK_MS = 30_000L
         const val KEY_TIPS_SHOWN = "tipsShown"
         const val KEY_SHOW_GOOD = "showOnlyGood"
         const val MUTED = Palette.TEXT2

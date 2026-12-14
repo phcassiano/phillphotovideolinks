@@ -88,6 +88,9 @@ class SonyCamera(private val ptp: PtpUsb) : CameraDriver {
 
     override fun describe() = "Sony, protocolo $protocolVersion, ${props.size} ajustes"
 
+    /** A Sony manda a bateria junto com os outros ajustes (0xD218, em %; -1 enquanto não sabe). */
+    override fun battery(): Int? = props[PROP_BATTERY_LEVEL]?.current?.toInt()?.takeIf { it in 0..100 }
+
     fun hasPendingShot(): Boolean = propsFresh && (props[PROP_OBJECT_IN_MEMORY]?.current ?: 0L) > 0x8000
 
     fun downloadShot(): Shot {
@@ -126,6 +129,7 @@ class SonyCamera(private val ptp: PtpUsb) : CameraDriver {
         const val OC_GET_ALL_PROP_DATA = 0x9209
 
         const val PROP_OBJECT_IN_MEMORY = 0xD215
+        const val PROP_BATTERY_LEVEL = 0xD218
 
         /** Falhas seguidas (cerca de 3 s) antes de reconectar do zero. */
         const val MAX_FAILURES = 6

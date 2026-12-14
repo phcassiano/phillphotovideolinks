@@ -28,9 +28,20 @@ interface CameraDriver {
 
     /** Linha para o Diagnóstico depois de conectar. */
     fun describe(): String
+
+    /** Bateria da câmera em %, se ela informar (null se não). Chamado na mesma thread do [poll]. */
+    fun battery(): Int? = null
 }
 
 object Cameras {
+    /** Bateria pelo padrão PTP (Nikon e outras), só se a câmera disser que tem essa propriedade. */
+    fun standardBattery(ptp: PtpUsb, info: PtpDeviceInfo?): Int? {
+        if (info == null || Ptp.PROP_BATTERY_LEVEL !in info.properties) return null
+        val r = ptp.transaction(Ptp.OC_GET_DEVICE_PROP_VALUE, intArrayOf(Ptp.PROP_BATTERY_LEVEL))
+        if (!r.ok || r.data.isEmpty()) return null
+        return (r.data[0].toInt() and 0xFF).takeIf { it in 0..100 }
+    }
+
     const val VENDOR_SONY = 0x054C
     const val VENDOR_CANON = 0x04A9
     const val VENDOR_NIKON = 0x04B0
@@ -94,6 +105,8 @@ open class GenericPtpCamera(protected val ptp: PtpUsb, protected val info: PtpDe
         val data = Ptp.expectOk("Baixar foto", ptp.transaction(Ptp.OC_GET_OBJECT, intArrayOf(handle), timeoutMs = DOWNLOAD_TIMEOUT)).data
         return Shot(obj.name.ifBlank { "IMG_${System.currentTimeMillis()}.JPG" }, data)
     }
+
+    override fun battery(): Int? = Cameras.standardBattery(ptp, info)
 
     override fun recover() = ptp.recover()
 
