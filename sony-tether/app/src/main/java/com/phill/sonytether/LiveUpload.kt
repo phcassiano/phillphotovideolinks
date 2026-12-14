@@ -1,0 +1,82 @@
+package com.phill.sonytether
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+
+/**
+ * Upload em tempo real: cada foto nova sai pronta (preset, edição, recorte, sem marca d'água,
+ * JPEG de 3000 px e nome único) numa pasta fixa por plataforma, que o app de envio da
+ * plataforma vigia e sobe sozinho. A Fotop e a Banlek não têm envio aberto para outros apps:
+ * o caminho delas é a pasta monitorada.
+ */
+enum class LiveTarget(val id: String, val title: String, val packageName: String?, val site: String) {
+    FOTOP("fotop", "Fotop", "com.fotop.fotografos", "https://fotop.com/photographers"),
+    BANLEK("banlek", "Banlek", null, "https://banlek.com");
+
+    /** Imagens/Revela/<pasta>: a mesma em todos os eventos, para configurar o app de envio uma vez só. */
+    val folder get() = "$title ao vivo"
+    val path get() = "Imagens › ${PhotoStore.FOLDER} › $folder"
+
+    /** O app da plataforma no tablet, se estiver instalado (pelo pacote ou pelo nome na tela inicial). */
+    fun launchIntent(context: Context): Intent? {
+        val pm = context.packageManager
+        packageName?.let { pm.getLaunchIntentForPackage(it)?.let { intent -> return intent } }
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val app = runCatching { pm.queryIntentActivities(home, 0) }.getOrDefault(emptyList()).firstOrNull {
+            it.activityInfo.packageName.contains(id, ignoreCase = true) ||
+                it.loadLabel(pm).toString().contains(title, ignoreCase = true)
+        } ?: return null
+        return pm.getLaunchIntentForPackage(app.activityInfo.packageName)
+    }
+
+    /** Sem o app: a página dele na Play Store (ou a busca), e o site se não houver Play Store. */
+    fun storeIntent(): Intent = Intent(
+        Intent.ACTION_VIEW,
+        Uri.parse(packageName?.let { "market://details?id=$it" } ?: "market://search?q=${title}%20fotografos"),
+    )
+
+    fun siteIntent(): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(site))
+}
+
+/** Uma cópia pronta para a plataforma: o arquivo, o visual com que foi feita e de qual "rodada" da pasta. */
+class LiveCopy(val uri: Uri, val with: String, val round: Int)
+
+/** Ajustes de cada plataforma. Ficam no aparelho; os da Fotop mantêm as chaves antigas. */
+class LiveSettings(context: Context, val target: LiveTarget) {
+    private val prefs = context.getSharedPreferences("sony-tether", Context.MODE_PRIVATE)
+    private val key = target.id
+
+    /** Cada foto nova (ou marcada) entra sozinha na pasta. */
+    var auto: Boolean
+        get() = prefs.getBoolean("$key.auto", false)
+        set(value) = prefs.edit().putBoolean("$key.auto", value).apply()
+
+    /** 0 = todas (menos escondidas), 1 = favoritas ♥, 2 = 3 estrelas ou mais. */
+    var mode: Int
+        get() = prefs.getInt("$key.mode", 0)
+        set(value) = prefs.edit().putInt("$key.mode", value.coerceIn(0, 2)).apply()
+
+    /** Não manda as que a seleção automática separou (tremidas, olhos fechados, repetidas). */
+    var skipRejected: Boolean
+        get() = prefs.getBoolean("$key.skipRejected", true)
+        set(value) = prefs.edit().putBoolean("$key.skipRejected", value).apply()
+
+    /** Sobe quando a pasta é esvaziada para o próximo evento: cópias de rodadas antigas não valem mais. */
+    var round: Int
+        get() = prefs.getInt("$key.round", 0)
+        set(value) = prefs.edit().putInt("$key.round", value).apply()
+
+    fun wants(photo: SessionPhoto) = !photo.hidden && !(skipRejected && photo.rejected) && when (mode) {
+        1 -> photo.favorite
+        2 -> photo.rating >= 3
+        else -> true
+    }
+
+    /** A cópia desta foto que ainda está na pasta (da rodada atual). */
+    fun copy(photo: SessionPhoto): LiveCopy? = photo.uploads[key]?.takeIf { it.round == round }
+
+    companion object {
+        val MODES = arrayOf("Todas as fotos (menos as escondidas)", "Só as favoritas ♥", "Só as de 3 estrelas ou mais")
+    }
+}

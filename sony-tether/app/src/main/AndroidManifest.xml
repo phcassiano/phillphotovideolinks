@@ -6,6 +6,14 @@
     <!-- Galeria do cliente: o tablet serve as fotos na rede Wi-Fi local (sem internet) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Para achar o app de envio da Fotop ou da Banlek no tablet (upload em tempo real). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

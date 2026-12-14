@@ -27,12 +27,8 @@ class SessionPhoto(val number: Int, var name: String) {
     /** Quantas vezes foi mandada para a impressora. */
     var printed = 0
 
-    /** Versão pronta para vender na Fotop e com que visual ela foi feita. */
-    @Volatile
-    var sale: Uri? = null
-
-    @Volatile
-    var saleWith: String? = null
+    /** Cópias prontas para o upload em tempo real (LiveTarget.id → arquivo, visual e rodada). */
+    val uploads = java.util.concurrent.ConcurrentHashMap<String, LiveCopy>()
 
     /** Ajustes feitos à mão no editor, por cima do preset. */
     @Volatile
@@ -100,10 +96,15 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                 .put("n", p.number).put("name", p.name)
                 .put("original", p.original?.toString()).put("edited", p.edited?.toString())
                 .put("editedWith", p.editedWith).put("rating", p.rating).put("fav", p.favorite)
-                .put("hidden", p.hidden).put("printed", p.printed).put("sale", p.sale?.toString()).put("saleWith", p.saleWith).put("extras", JSONArray(p.extras.map { it.toString() }))
+                .put("hidden", p.hidden).put("printed", p.printed).put("extras", JSONArray(p.extras.map { it.toString() }))
                 .put("w", p.width).put("h", p.height)
                 .apply { if (p.sharpness >= 0) put("issues", p.issues).put("sharp", p.sharpness.toDouble()).put("hash", p.hash) }
                 .apply { if (p.keep) put("keep", true) }
+                .apply {
+                    if (p.uploads.isNotEmpty()) put("uploads", JSONObject().apply {
+                        p.uploads.forEach { (k, c) -> put(k, JSONObject().put("uri", c.uri.toString()).put("with", c.with).put("round", c.round)) }
+                    })
+                }
                 .apply { if (!p.edit.isEmpty) put("edit", p.edit.toJson()) })
         })
 
@@ -122,8 +123,17 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                     favorite = p.optBoolean("fav")
                     hidden = p.optBoolean("hidden")
                     printed = p.optInt("printed")
-                    sale = p.optString("sale").takeIf { it.isNotEmpty() && it != "null" }?.let(Uri::parse)
-                    saleWith = p.optString("saleWith").takeIf { it.isNotEmpty() && it != "null" }
+                    p.optJSONObject("uploads")?.let { u ->
+                        u.keys().forEach { k ->
+                            val c = u.getJSONObject(k)
+                            uploads[k] = LiveCopy(Uri.parse(c.getString("uri")), c.optString("with"), c.optInt("round"))
+                        }
+                    }
+                    // Versões antigas: a cópia da Fotop ficava na pasta da sessão. Ela não está na pasta ao vivo
+                    // (rodada -1), mas é apagada junto com a foto.
+                    p.optString("sale").takeIf { it.isNotEmpty() && it != "null" && !uploads.containsKey("fotop") }?.let {
+                        uploads["fotop"] = LiveCopy(Uri.parse(it), p.optString("saleWith"), -1)
+                    }
                     p.optJSONArray("extras")?.let { a -> for (k in 0 until a.length()) extras += Uri.parse(a.getString(k)) }
                     width = p.optInt("w")
                     height = p.optInt("h")

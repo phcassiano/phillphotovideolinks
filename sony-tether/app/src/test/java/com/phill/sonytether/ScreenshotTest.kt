@@ -155,11 +155,11 @@ class ScreenshotTest {
         save(show, "12-exibicao-tablet")
         call(show, "stop")
 
-        call(activity, "chooseFotop")
+        call(activity, "editLive", LiveTarget.BANLEK)
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        val fotopDialog = ShadowDialog.getLatestDialog() as AlertDialog
-        save(fotopDialog.window!!.decorView, "13-fotop")
-        fotopDialog.dismiss()
+        val liveDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        save(liveDialog.window!!.decorView, "13-upload-tempo-real")
+        liveDialog.dismiss()
 
         call(activity, "editPrintFrame")
         Thread.sleep(2000) // prévia da moldura

@@ -47,6 +47,19 @@ object PhotoStore {
         true
     }
 
+    /** Apaga os arquivos do app em Imagens/Revela/<folder> (outros apps não deixam apagar os deles). Quantos saíram. */
+    fun emptyFolder(context: Context, folder: String): Int {
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val path = "${Environment.DIRECTORY_PICTURES}/$FOLDER/$folder/"
+        val uris = ArrayList<Uri>()
+        runCatching {
+            context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(path), null)?.use { c ->
+                while (c.moveToNext()) uris += android.content.ContentUris.withAppendedId(collection, c.getLong(0))
+            }
+        }
+        return uris.count { runCatching { context.contentResolver.delete(it, null, null) > 0 }.getOrDefault(false) }
+    }
+
     /** O app ainda consegue abrir este arquivo? (Fotos de antes de reinstalar o app deixam de ser dele.) */
     fun canRead(context: Context, uri: Uri?): Boolean = uri != null &&
         runCatching { context.contentResolver.openFileDescriptor(uri, "r")!!.close(); true }.getOrDefault(false)
