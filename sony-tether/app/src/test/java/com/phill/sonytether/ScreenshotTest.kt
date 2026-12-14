@@ -83,12 +83,12 @@ class ScreenshotTest {
         }
         photos.forEach { p ->
             shoot.photos += p
-            call(activity, "addTile", p, true)
-            call(activity, "setThumb", p, fakePhoto(360, 240))
+            activity.addTile(p, true)
+            activity.setThumb(p, fakePhoto(360, 240))
         }
         val big = fakePhoto(1800, 1200)
-        call(activity, "show", photos.last(), big, big, true)
-        call(activity, "updateCounter")
+        activity.show(photos.last(), big, big, true)
+        activity.updateCounter()
         shadowOf(android.os.Looper.getMainLooper()).idle()
         root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
         root.layout(0, 0, root.width, root.height)
@@ -102,24 +102,24 @@ class ScreenshotTest {
             root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
             root.layout(0, 0, root.width, root.height)
         }
-        call(activity, "selectTab", 1)
+        activity.selectTab(1)
         viewer.frame = 4 // story 9:16
         relayout()
         save(root, "3-aba-visual")
 
         viewer.frame = 0
-        call(activity, "selectTab", 2)
+        activity.selectTab(2)
         relayout()
         save(root, "4-aba-entregar")
-        call(activity, "selectTab", 0)
+        activity.selectTab(0)
 
-        call(activity, "showSettings")
+        activity.showSettings()
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val settings = ShadowDialog.getLatestDialog() as AlertDialog
         save(settings.window!!.decorView, "7-ajustes")
         settings.dismiss()
 
-        call(activity, "chooseEventMode")
+        activity.chooseEventMode()
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val event = ShadowDialog.getLatestDialog() as AlertDialog
         save(event.window!!.decorView, "14-modo-evento")
@@ -135,7 +135,7 @@ class ScreenshotTest {
         val printed = PrintLayout.compose(fakePhoto(1800, 1200), PrintFrame.Snapshot("Benza no P10", "06/12/2026", "@phill", null, null),
             PrintLayout.Tag("023", SalesSettings.whatsappLink("61 99876-5432", 23, "Benza no P10")))
         File(dir, "10-impressao-com-selo.png").outputStream().use { printed.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        call(activity, "showPix", "1 foto impressa", 2500L)
+        activity.showPix("1 foto impressa", 2500L)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val pix = ShadowDialog.getLatestDialog() as AlertDialog
         save(pix.window!!.decorView, "11-cobrar-pix")
@@ -161,26 +161,26 @@ class ScreenshotTest {
         save(show, "12-exibicao-tablet")
         call(show, "stop")
 
-        call(activity, "editLive", LiveTarget.BANLEK)
+        activity.editLive(LiveTarget.BANLEK)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val liveDialog = ShadowDialog.getLatestDialog() as AlertDialog
         save(liveDialog.window!!.decorView, "13-upload-tempo-real")
         liveDialog.dismiss()
 
-        call(activity, "editPrintFrame")
+        activity.editPrintFrame()
         Thread.sleep(2000) // prévia da moldura
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val printDialog = ShadowDialog.getLatestDialog() as AlertDialog
         save(printDialog.window!!.decorView, "8-moldura-impressao")
         printDialog.dismiss()
 
-        call(activity, "editBrand")
+        activity.editBrand()
         shadowOf(android.os.Looper.getMainLooper()).idle()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         save(dialog.window!!.decorView, "5-dialogo-marca")
         dialog.dismiss()
 
-        call(activity, "ftpDialog")
+        activity.ftpDialog()
         shadowOf(android.os.Looper.getMainLooper()).idle()
         save((ShadowDialog.getLatestDialog() as AlertDialog).window!!.decorView, "6-dialogo-ftp")
     }

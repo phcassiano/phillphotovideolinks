@@ -36,7 +36,9 @@ class HomeActivity : Activity() {
 
     private fun buildUi() {
         val dp = ui::dp
-        val landscape = resources.configuration.screenWidthDp >= 720
+        // Lado a lado só se couberem (tablet deitado); em pé, um embaixo do outro. A coluna nunca passa da tela.
+        val width = resources.configuration.screenWidthDp
+        val landscape = width >= 900
         val cards = LinearLayout(this).apply {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             addView(
@@ -75,7 +77,7 @@ class HomeActivity : Activity() {
             addView(ScrollView(this@HomeActivity).apply {
                 isFillViewport = true
                 addView(FrameLayout(this@HomeActivity).apply {
-                    addView(column, FrameLayout.LayoutParams(if (landscape) dp(980) else MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+                    addView(column, FrameLayout.LayoutParams(if (width >= 1040) dp(980) else MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
                 })
             }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         })
