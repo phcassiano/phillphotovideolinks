@@ -13,8 +13,8 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 40
-        versionName = "0.11.1-beta"
+        versionCode = 41
+        versionName = "0.12.0-beta"
         // Tablets Android são ARM: as bibliotecas nativas do detector de rostos só para eles.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

@@ -80,7 +80,7 @@ internal fun MainActivity.setLink(state: Int, model: String? = null) {
         else -> if (ftp?.running == true) Palette.GREEN else Palette.TEXT3
     })
     statusTitle.text = when (state) {
-        LINK_ON -> model ?: "Câmera conectada"
+        LINK_ON -> (model ?: "Câmera conectada") + (cameraBattery?.let { " · bateria $it%" } ?: "")
         LINK_CONNECTING -> "Conectando…"
         LINK_ERROR -> "Conexão interrompida"
         else -> if (ftp?.running == true) "Esperando fotos pelo Wi-Fi" else "Câmera desconectada"
@@ -361,9 +361,9 @@ internal fun MainActivity.buildUi() {
     }.also { pages += it }
 
     // Aba Captura: conexão e sessão.
-    status = ui.text("Ligue a câmera pelo cabo USB ou ative o Wi-Fi (FTP).", 13f, Palette.TEXT2)
-    ftpButton = ui.row(R.drawable.ic_wifi, "Receber pelo Wi-Fi (FTP)") { ftpDialog() }
-    connectButton = ui.primary(R.drawable.ic_usb, "Conectar câmera") {
+    status = ui.text("Ligue a câmera no cabo USB ou receba as fotos pelo Wi-Fi.", 13f, Palette.TEXT2)
+    ftpButton = ui.row(R.drawable.ic_wifi, "Receber pelo Wi-Fi da câmera") { ftpDialog() }
+    connectButton = ui.primary(R.drawable.ic_usb, "Conectar pelo cabo USB") {
         askedPermissionFor = null
         connect()
     }
@@ -456,41 +456,37 @@ internal fun MainActivity.buildUi() {
         }, ui.wrap(12))
     }
 
-    // Aba Entregar
-    shareButton = ui.primary(R.drawable.ic_share, "Compartilhar esta foto") { current?.let { share(listOf(it)) } }
+    // Aba Entregar: blocos grandes, o que se faz com a foto aberta em cima e o do evento todo embaixo.
+    shareButton = ui.tile(R.drawable.ic_share, "Compartilhar", primary = true) { current?.let { share(listOf(it)) } }
     shareButton.isEnabled = false
-    qrButton = ui.primary(R.drawable.ic_fullscreen, "Mostrar ao cliente") { chooseShow() }
-    printButton = ui.row(R.drawable.ic_print, "Imprimir esta foto", chevron = false) { current?.let { printPhotos(listOf(it)) } }
-    printFavoritesButton = ui.row(R.drawable.ic_favorite, "Imprimir favoritas", chevron = false) { printPhotos(favoritesToPrint()) }
+    qrButton = ui.tile(R.drawable.ic_fullscreen, "Mostrar ao cliente") { chooseShow() }
+    printButton = ui.tile(R.drawable.ic_print, "Imprimir") { current?.let { printPhotos(listOf(it)) } }
+    printFavoritesButton = ui.tile(R.drawable.ic_favorite, "Imprimir favoritas") { printPhotos(favoritesToPrint()) }
     printCounter = ui.text("", 12f, Palette.TEXT3)
     salesCounter = ui.text("", 12f, Palette.TEXT3)
     liveCounter = ui.text("", 12f, Palette.TEXT3)
     page().apply {
         addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_share, "Enviar"))
-            addView(shareButton, ui.matchWidth(50))
+            addView(ui.cardTitle(R.drawable.ic_photo_camera, "Esta foto"))
+            addView(ui.grid(
+                shareButton,
+                ui.tile(R.drawable.ic_qr_code_2, "Cobrar no Pix", primary = true) { showCharge() },
+                printButton,
+                qrButton,
+            ))
+            addView(showCounter, ui.wrap(10))
         }, ui.wrap())
         addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_upload_file, "Upload em tempo real"))
-            addView(ui.row(R.drawable.ic_upload_file, "Fotop e Banlek") { chooseLive() }, ui.matchWidth(48))
+            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Evento todo"))
+            addView(ui.grid(
+                ui.tile(R.drawable.ic_upload_file, "Upload ao vivo\nFotop e Banlek") { chooseLive() },
+                printFavoritesButton,
+                heightDp = 104,
+            ))
             addView(liveCounter, ui.wrap(10))
-        }, ui.wrap(12))
-        addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Vender"))
-            addView(ui.primary(R.drawable.ic_qr_code_2, "Cobrar no Pix") { showCharge() }, ui.matchWidth(48))
-            addView(ui.row(R.drawable.ic_storefront, "Vendas: Pix e preços") { editSales() }, ui.matchWidth(48, 8))
+            addView(printCounter, ui.wrap(6))
+            addView(ui.row(R.drawable.ic_storefront, "Vendas: Pix e preços") { editSales() }, ui.matchWidth(48, 12))
             addView(salesCounter, ui.wrap(10))
-        }, ui.wrap(12))
-        addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_print, "Imprimir (Canon Selphy)"))
-            addView(printButton, ui.matchWidth(48))
-            addView(printFavoritesButton, ui.matchWidth(48, 8))
-            addView(printCounter, ui.wrap(10))
-        }, ui.wrap(12))
-        addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_qr_code_2, "Mostrar ao cliente"))
-            addView(qrButton, ui.matchWidth(48))
-            addView(showCounter, ui.wrap(10))
         }, ui.wrap(12))
     }
 

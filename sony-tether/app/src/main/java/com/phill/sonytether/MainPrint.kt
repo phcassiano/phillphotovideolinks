@@ -64,7 +64,7 @@ internal fun MainActivity.updatePrintButtons() {
     if (!hasPrintButton) return
     val queue = favoritesToPrint().size
     printButton.isEnabled = current != null
-    printFavoritesButton.text = if (queue == 0) "Imprimir favoritas" else "Imprimir favoritas novas ($queue)"
+    printFavoritesButton.text = if (queue == 0) "Imprimir favoritas" else "Imprimir favoritas\n$queue nova${if (queue == 1) "" else "s"}"
     printFavoritesButton.isEnabled = queue > 0
     val sent = shoot.photos.sumOf { it.printed }
     showOnly(salesCounter, salesSummary().takeUnless { it.startsWith("Nenhuma") })

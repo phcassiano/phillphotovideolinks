@@ -76,6 +76,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     // ---- Avisos do evento ----
     internal var cameraBattery: Int? = null
+    internal var cameraModel: String? = null
     internal var photoBytes = Alerts.DEFAULT_PHOTO_BYTES
     internal var alerts: List<Alerts.Alert> = emptyList()
     internal val alertTick = object : Runnable {
@@ -439,6 +440,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     override fun onConnected(model: String) {
         retryDelay = RETRY_MIN_MS
+        cameraModel = model
         setLink(LINK_ON, model)
         setStatus("Conectada: $model. Fotografe na câmera: cada foto aparece aqui.")
         if (shoot.photos.isEmpty()) hint.text = "Pronto. Dispare na câmera para ver a primeira foto."
@@ -447,6 +449,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     override fun onBattery(percent: Int) {
         if (cameraBattery == null) DiagLog.add("bateria da câmera: $percent%")
         cameraBattery = percent
+        if (camera != null) setLink(LINK_ON, cameraModel)
         refreshAlerts()
     }
 

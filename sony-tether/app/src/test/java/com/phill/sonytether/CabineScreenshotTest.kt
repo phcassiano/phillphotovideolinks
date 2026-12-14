@@ -267,6 +267,23 @@ class CabineScreenshotTest {
         org.junit.Assert.assertTrue(activity.isFinishing)
     }
 
+    /** Tablet em pé: os dois cartões ficam um embaixo do outro, inteiros na tela. */
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun homeScreenPortrait() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        settle()
+        val root = activity.window.decorView
+        for (name in listOf("Revela", "Revela Cabine")) {
+            val card = root.findViewWithContentDescription(name)!!
+            val at = IntArray(2).also { card.getLocationInWindow(it) }
+            org.junit.Assert.assertTrue("$name cabe na largura", at[0] >= 0 && at[0] + card.width <= root.width)
+        }
+        save(root, File(dir, "0-tela-de-abertura-em-pe.png"))
+    }
+
     /** QR na tela: primeiro o Wi-Fi do tablet, depois o link da foto. */
     @Test
     fun qrForTheGuest() {

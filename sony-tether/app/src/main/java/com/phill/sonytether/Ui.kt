@@ -137,6 +137,48 @@ class Ui(private val context: Context) {
         elevation = dp(2).toFloat()
     }
 
+    /** Bloco grande da grade: ícone em cima e o nome embaixo, fácil de acertar com o dedo no evento. */
+    fun tile(iconRes: Int, text: String, primary: Boolean = false, onClick: () -> Unit) = RowButton(context).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 14f
+        typeface = medium
+        stateListAnimator = null
+        minHeight = 0
+        minimumHeight = 0
+        minWidth = 0
+        minimumWidth = 0
+        gravity = Gravity.CENTER
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        compoundDrawablePadding = dp(8)
+        setPadding(dp(10), dp(14), dp(10), dp(12))
+        setCompoundDrawablesRelative(null, sized(iconRes, 26), null, null)
+        val ink = if (primary) 0xFF1A1307.toInt() else Palette.TEXT
+        setTextColor(ink)
+        compoundDrawableTintList = ColorStateList.valueOf(if (primary) ink else Palette.GOLD)
+        background = if (primary) {
+            ripple(gradient(GradientDrawable.Orientation.TL_BR, Palette.GOLD, Palette.GOLD_DEEP, radiusDp = 14), 14, 0x40FFFFFF)
+        } else {
+            ripple(rounded(Palette.ROW, 14), 14)
+        }
+        setOnClickListener { onClick() }
+    }
+
+    /** Grade de duas colunas com os blocos acima. */
+    fun grid(vararg tiles: View, heightDp: Int = 96): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        tiles.toList().chunked(2).forEachIndexed { i, pair ->
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                pair.forEachIndexed { j, tile ->
+                    addView(tile, LinearLayout.LayoutParams(0, dp(heightDp), 1f).apply { if (j == 1) marginStart = dp(10) })
+                }
+                if (pair.size == 1) addView(View(context), LinearLayout.LayoutParams(0, dp(heightDp), 1f).apply { marginStart = dp(10) })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = dp(10) })
+        }
+    }
+
     fun setIcon(button: Button, iconRes: Int) {
         val end = button.compoundDrawablesRelative[2]
         button.setCompoundDrawablesRelative(sized(iconRes, 20), null, end, null)

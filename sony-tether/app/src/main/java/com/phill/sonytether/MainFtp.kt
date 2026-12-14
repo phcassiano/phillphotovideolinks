@@ -114,9 +114,9 @@ internal fun MainActivity.receiveFromWifi(name: String, data: ByteArray) {
 internal fun MainActivity.updateFtpButton() {
     val server = ftp
     ftpButton.text = if (server?.running == true) {
-        "Wi-Fi (FTP): ${server.cameraAddress ?: GalleryServer.localAddress() ?: "sem rede"}:${server.port}"
+        "Wi-Fi ligado: ${server.cameraAddress ?: GalleryServer.localAddress() ?: "sem rede"}:${server.port}"
     } else {
-        "Receber pelo Wi-Fi (FTP)"
+        "Receber pelo Wi-Fi da câmera"
     }
     if (camera == null) setLink(LINK_OFF)
     if (server?.running == true && camera == null && shoot.photos.isEmpty()) hint.text = "Pronto. Fotografe: as fotos chegam pelo Wi-Fi."
