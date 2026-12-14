@@ -196,6 +196,61 @@ class CabineScreenshotTest {
         org.junit.Assert.assertTrue(counter.text.contains("foto 3 de 3"))
     }
 
+    /** Preset do Lightroom importado vira um card a mais e pinta a foto; removido, o card sai. */
+    @Test
+    fun importLightroomPreset() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val xmp = """
+            <x:xmpmeta xmlns:x="adobe:ns:meta/">
+             <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+              <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+               crs:Version="15.0" crs:Saturation="-100" crs:Contrast2012="+40">
+               <crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Noir do Phill</rdf:li></rdf:Alt></crs:Name>
+              </rdf:Description>
+             </rdf:RDF>
+            </x:xmpmeta>
+        """.trimIndent()
+        val file = File.createTempFile("noir", ".xmp").apply { writeText(xmp); deleteOnExit() }
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFD03030.toInt()) }
+        val data = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+        activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 1, "Cabine_001.jpg"), data, null)
+        settle()
+        val cards = CabineActivity::class.java.getDeclaredField("cards").apply { isAccessible = true }
+        org.junit.Assert.assertEquals(CabineFilters.ALL.size, (cards.get(activity) as List<*>).size)
+
+        // O que o seletor de arquivos devolve ao escolher o .xmp.
+        val result = android.content.Intent().setData(android.net.Uri.fromFile(file))
+        CabineActivity::class.java.getDeclaredMethod("onActivityResult", Int::class.java, Int::class.java, android.content.Intent::class.java)
+            .apply { isAccessible = true }.invoke(activity, 8, android.app.Activity.RESULT_OK, result)
+        settle()
+        @Suppress("UNCHECKED_CAST")
+        val list = cards.get(activity) as List<Pair<CabineFilters.Filter, android.widget.FrameLayout>>
+        org.junit.Assert.assertEquals(CabineFilters.ALL.size + 1, list.size)
+        val (noir, card) = list.last()
+        org.junit.Assert.assertEquals("Noir do Phill", noir.name)
+        card.performClick()
+        settle()
+        val photo = CabineActivity::class.java.getDeclaredField("photo").apply { isAccessible = true }.get(activity) as android.widget.ImageView
+        val bmp = (photo.drawable as android.graphics.drawable.BitmapDrawable).bitmap
+        val px = bmp.getPixel(bmp.width / 2, bmp.height / 2)
+        // Saturação -100: vermelho vira cinza.
+        org.junit.Assert.assertTrue("cinza: ${Integer.toHexString(px)}", abs(((px shr 16) and 255) - (px and 255)) < 12)
+        val root = activity.window.decorView
+        // Rola a fileira até o fim para o card novo aparecer na captura.
+        (card.parent.parent as android.widget.HorizontalScrollView).scrollTo(10000, 0)
+        save(root, File(dir, "cabine-6-preset-importado.png"))
+
+        val presets = CabineActivity::class.java.getDeclaredField("presets\$delegate").apply { isAccessible = true }.get(activity) as Lazy<*>
+        val library = presets.value as PresetLibrary
+        library.remove(library.all().single().file)
+        CabineActivity::class.java.getDeclaredMethod("filtersChanged").apply { isAccessible = true }.invoke(activity)
+        settle()
+        org.junit.Assert.assertEquals(CabineFilters.ALL.size, (cards.get(activity) as List<*>).size)
+    }
+
     private fun settle() {
         val looper = shadowOf(android.os.Looper.getMainLooper())
         repeat(15) {

@@ -133,6 +133,13 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private lateinit var counter: TextView
     private lateinit var bottomBar: LinearLayout
     private val cards = ArrayList<Pair<CabineFilters.Filter, FrameLayout>>()
+    private lateinit var filterRow: LinearLayout
+
+    /** Presets do Lightroom importados na cabine (.xmp, .lrtemplate, .dng ou .zip com vários). */
+    private val presets by lazy { PresetLibrary(this) }
+
+    /** Os filtros da tela, na ordem dos cards: os prontos e os presets importados. */
+    private var filters: List<CabineFilters.Filter> = CabineFilters.ALL
 
     private val reconnect = Runnable { tryReconnect() }
 
@@ -213,6 +220,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private fun dp(v: Int) = ui.dp(v)
 
     private fun buildUi() {
+        filters = loadFilters()
         photo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         // Arrastar para o lado passa as fotos (para a esquerda: a seguinte).
         val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -283,32 +291,11 @@ class CabineActivity : Activity(), CameraSession.Listener {
         }
 
         // Embaixo: a foto em cada filtro (toque para escolher) e as ações.
-        val filters = LinearLayout(this).apply {
+        filterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(16), 0, dp(8), 0)
         }
-        for (f in CabineFilters.ALL) {
-            val image = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(Palette.CARD)
-            }
-            val label = ui.text(f.name, 14f, Color.WHITE, bold = true).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, dp(6))
-                setBackgroundColor(0x99000000.toInt())
-            }
-            val card = FrameLayout(this).apply {
-                addView(image, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(label, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-                clipToOutline = true
-                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-                background = ui.rounded(Palette.CARD, 14)
-                foreground = ui.rounded(Color.TRANSPARENT, 14, Color.TRANSPARENT, 4)
-                setOnClickListener { choose(f) }
-            }
-            cards += f to card
-            filters.addView(card, LinearLayout.LayoutParams(dp(150), dp(112)).apply { marginEnd = dp(12) })
-        }
+        buildCards()
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), 0, dp(18), 0)
@@ -333,7 +320,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             background = ui.gradient(GradientDrawable.Orientation.BOTTOM_TOP, 0xF2000000.toInt(), 0x00000000)
             addView(HorizontalScrollView(this@CabineActivity).apply {
                 isHorizontalScrollBarEnabled = false
-                addView(filters)
+                addView(filterRow)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(actions)
             visibility = View.GONE
@@ -359,6 +346,49 @@ class CabineActivity : Activity(), CameraSession.Listener {
         updateCounter()
     }
 
+    /** Um card por filtro: os prontos e, depois, os presets do Lightroom importados. */
+    private fun buildCards() {
+        filterRow.removeAllViews()
+        cards.clear()
+        for (f in filters) {
+            val image = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Palette.CARD)
+            }
+            val label = ui.text(f.name, 14f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setBackgroundColor(0x99000000.toInt())
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            val card = FrameLayout(this).apply {
+                addView(image, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(label, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+                clipToOutline = true
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                background = ui.rounded(Palette.CARD, 14)
+                foreground = ui.rounded(Color.TRANSPARENT, 14, Color.TRANSPARENT, 4)
+                setOnClickListener { choose(f) }
+            }
+            cards += f to card
+            filterRow.addView(card, LinearLayout.LayoutParams(dp(150), dp(112)).apply { marginEnd = dp(12) })
+        }
+    }
+
+    /** Depois de importar ou remover presets: refaz os cards e as miniaturas da foto da tela. */
+    private fun filtersChanged() {
+        filters = loadFilters()
+        val ids = filters.map { it.id }.toSet()
+        for (shot in history) if (shot.filter.id !in ids) shot.filter = CabineFilters.ALL[0]
+        buildCards()
+        current?.let { display(it, flash = false) } ?: highlight()
+        updateCounter()
+    }
+
+    private fun loadFilters(): List<CabineFilters.Filter> =
+        CabineFilters.ALL + presets.all().map { CabineFilters.Filter("preset:${it.file}", it.preset.name, it.preset) }
+
     private fun setStatus(connected: Boolean, text: String) {
         ui.setDotColor(statusDot, if (connected) Palette.GREEN else Palette.TEXT3)
         statusText.text = text
@@ -368,8 +398,8 @@ class CabineActivity : Activity(), CameraSession.Listener {
         val saved = if (savedCount == 0) "" else "$savedCount ${if (savedCount == 1) "foto salva" else "fotos salvas"}"
         val mode = when {
             !allFilters -> ""
-            exporting > 0 -> "salvando os 5 filtros…"
-            else -> "5 filtros ✓"
+            exporting > 0 -> "salvando os ${filters.size - 1} filtros…"
+            else -> "${filters.size - 1} filtros ✓"
         }
         val i = history.indexOf(current)
         val position = if (history.size > 1 && i >= 0) "foto ${i + 1} de ${history.size}" else ""
@@ -460,7 +490,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 }
             }
             val small = PhotoStore.scaled(preview, THUMB_PX)
-            for (f in CabineFilters.ALL) {
+            for (f in filters) {
                 if (current !== shot) return@execute
                 val thumb = shot.thumbs[f.id] ?: (CabineFilters.look(f)?.apply(PhotoStore.scaled(small, THUMB_PX)) ?: small).also { shot.thumbs[f.id] = it }
                 main.post {
@@ -545,7 +575,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             var done = 0
             try {
                 val full = (data ?: bytes(shot))?.let { PhotoStore.decodePreview(it, EXPORT_PX) } ?: return@execute
-                for (f in CabineFilters.ALL) {
+                for (f in filters) {
                     if (shot.deleted) break
                     val look = CabineFilters.look(f) ?: continue
                     val out = look.apply(full.copy(Bitmap.Config.ARGB_8888, true))
@@ -558,7 +588,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 }
                 full.recycle()
             } catch (e: Throwable) {
-                DiagLog.add("cabine: 5 filtros de ${shot.name} falharam (${e.javaClass.simpleName}: ${e.message})")
+                DiagLog.add("cabine: filtros de ${shot.name} falharam (${e.javaClass.simpleName}: ${e.message})")
             } finally {
                 main.post {
                     exporting--
@@ -707,7 +737,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             })
             addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Filtros").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(android.widget.Switch(this@CabineActivity).apply {
-                text = "Salvar cada foto nos 5 filtros automaticamente"
+                text = "Salvar cada foto em todos os filtros automaticamente"
                 isChecked = allFilters
                 setTextColor(Palette.TEXT)
                 setOnCheckedChangeListener { _, on ->
@@ -717,7 +747,21 @@ class CabineActivity : Activity(), CameraSession.Listener {
                     if (on) current?.takeIf { it.allSaved.isEmpty() }?.let { saveAllFilters(it) }
                 }
             })
-            addView(ui.text("P&B, Sépia, Luz, Filme e Vibrante, cada um numa pasta (Filtros › Sepia…). O convidado continua escolhendo o filtro da tela, para enviar ou imprimir.", 12f, Palette.TEXT3), ui.wrap(6))
+            addView(ui.text("${filters.drop(1).joinToString(", ") { it.name }}: cada um numa pasta (Filtros › Sepia…). O convidado continua escolhendo o filtro da tela, para enviar ou imprimir.", 12f, Palette.TEXT3), ui.wrap(6))
+            // Presets do Lightroom: viram cards novos ao lado dos filtros prontos.
+            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Presets do Lightroom").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(ui.row(R.drawable.ic_upload_file, "Importar presets (.xmp, .zip, .dng)…", onClick = close { importPresets() }), ui.matchWidth(48))
+            val imported = presets.all()
+            if (imported.isEmpty()) {
+                addView(ui.text("Exporte do Lightroom (Predefinições › Exportar) ou use os .xmp/.zip que você comprou. Pode escolher vários de uma vez; cada preset vira um filtro para o convidado escolher.", 12f, Palette.TEXT3), ui.wrap(6))
+            } else {
+                for (entry in imported) {
+                    addView(ui.row(R.drawable.ic_delete_outline, entry.preset.name, chevron = false, onClick = close { confirmRemovePreset(entry) }).apply {
+                        contentDescription = "Remover o preset ${entry.preset.name}"
+                    }, ui.matchWidth(44, 4))
+                }
+                addView(ui.text("Toque num preset para removê-lo.", 12f, Palette.TEXT3), ui.wrap(4))
+            }
             addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(title)
             addView(ui.row(R.drawable.ic_crop, if (arts.isEmpty()) "Usar a arte do evento (PNG)…" else "Arte: ${arts.joinToString(" e ")} · trocar…", onClick = close {
@@ -753,10 +797,64 @@ class CabineActivity : Activity(), CameraSession.Listener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PRESETS && resultCode == RESULT_OK && data != null) {
+            importedPresets(data)
+            return
+        }
         if (requestCode != REQUEST_ART || resultCode != RESULT_OK) return
         val saved = data?.data?.let { PhotoStore.readBytes(this, it) }?.let { printFrame.setArt(it) }
         Toast.makeText(this, saved?.let { "Arte $it salva." } ?: "Não consegui abrir essa imagem.", Toast.LENGTH_LONG).show()
     }
+
+    private fun importPresets() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_PRESETS)
+    }
+
+    private fun importedPresets(data: Intent) {
+        val uris = data.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } } ?: listOfNotNull(data.data)
+        worker.execute {
+            var failed = 0
+            val names = ArrayList<String>()
+            for (uri in uris) {
+                val bytes = PhotoStore.readBytes(this, uri)
+                val found = bytes?.let { runCatching { presets.import(displayName(uri), it) }.getOrNull() }.orEmpty()
+                if (found.isEmpty()) failed++ else names += found.map { it.preset.name }
+            }
+            main.post {
+                if (names.isNotEmpty()) filtersChanged()
+                val message = when {
+                    names.isEmpty() -> "Não reconheci como preset do Lightroom (.xmp, .lrtemplate, .dng ou .zip)."
+                    names.size == 1 -> "Preset \"${names[0]}\" importado: já está nos filtros."
+                    else -> "${names.size} presets importados: já estão nos filtros."
+                } + if (names.isNotEmpty() && failed > 0) " $failed arquivo(s) não reconhecido(s)." else ""
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun confirmRemovePreset(entry: PresetLibrary.Entry) {
+        AlertDialog.Builder(this)
+            .setTitle("Remover \"${entry.preset.name}\"?")
+            .setMessage("Sai dos filtros da cabine. As fotos já salvas com ele continuam na Galeria.")
+            .setPositiveButton("Remover") { _, _ ->
+                presets.remove(entry.file)
+                filtersChanged()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun displayName(uri: Uri): String =
+        runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "preset"
 
     private fun askForKey() {
         val field = EditText(this).apply {
@@ -915,6 +1013,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private companion object {
         const val ACTION_USB_PERMISSION = "com.phill.sonytether.cabine.USB_PERMISSION"
         const val REQUEST_ART = 7
+        const val REQUEST_PRESETS = 8
         const val RETRY_MS = 2500L
         const val PREVIEW_PX = 2560
         const val THUMB_PX = 320
