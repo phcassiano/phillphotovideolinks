@@ -251,6 +251,48 @@ class CabineScreenshotTest {
         org.junit.Assert.assertEquals(CabineFilters.ALL.size, (cards.get(activity) as List<*>).size)
     }
 
+    /** Tela de abertura: escolher entre o Revela e a Revela Cabine. */
+    @Test
+    fun homeScreen() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        HomeActivity.remember(androidx_context(), HomeActivity.Mode.CABINE)
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        settle()
+        save(activity.window.decorView, File(dir, "0-tela-de-abertura.png"))
+        // Tocar na Cabine abre a Cabine e fecha a escolha.
+        activity.window.decorView.findViewWithContentDescription("Revela Cabine")!!.performClick()
+        val next = shadowOf(activity).nextStartedActivity
+        org.junit.Assert.assertEquals(CabineActivity::class.java.name, next.component?.className)
+        org.junit.Assert.assertTrue(activity.isFinishing)
+    }
+
+    /** QR na tela: primeiro o Wi-Fi do tablet, depois o link da foto. */
+    @Test
+    fun qrForTheGuest() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        androidx_context().getSharedPreferences("cabine", android.content.Context.MODE_PRIVATE).edit()
+            .putString("wifiName", "Revela-Cabine").putString("wifiPassword", "festa2026").apply()
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        val photo = System.getenv("PHOTO")?.let { File(it).readBytes() } ?: run {
+            val b = Bitmap.createBitmap(1800, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFE07A4F.toInt()) }
+            ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        }
+        activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 1, "Cabine_001.jpg"), photo, null)
+        settle()
+        save(activity.window.decorView, File(dir, "cabine-7-botoes.png"))
+        CabineActivity::class.java.getDeclaredMethod("showQrOverlay", String::class.java).apply { isAccessible = true }
+            .invoke(activity, "http://192.168.43.1:8090/f/k3m9q2x7wa")
+        settle()
+        org.junit.Assert.assertNotNull(activity.window.decorView.findViewWithContentDescription("Conecte no Wi-Fi"))
+        org.junit.Assert.assertNotNull(activity.window.decorView.findViewWithContentDescription("Baixe a sua foto"))
+        save(activity.window.decorView, File(dir, "cabine-8-qr.png"))
+    }
+
+    private fun androidx_context(): android.content.Context = org.robolectric.RuntimeEnvironment.getApplication()
+
     private fun settle() {
         val looper = shadowOf(android.os.Looper.getMainLooper())
         repeat(15) {

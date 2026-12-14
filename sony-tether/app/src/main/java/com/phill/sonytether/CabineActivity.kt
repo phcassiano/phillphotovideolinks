@@ -120,6 +120,20 @@ class CabineActivity : Activity(), CameraSession.Listener {
     /** Todas as fotos desta sessão da cabine, da primeira à última, para passar entre elas. */
     private val history = ArrayList<Shot>()
     private lateinit var prevArrow: ImageView
+    private lateinit var qrOverlay: FrameLayout
+
+    /** Links do QR: o tablet serve cada foto na rede local, com um código por foto. */
+    private val links by lazy { PhotoLinkServer { printFrame.title } }
+    private val published = HashMap<Uri, String>()
+    private val hideQrLater = Runnable { hideQr() }
+
+    /** Wi-Fi do tablet (roteador/ponto de acesso) para o QR que conecta o celular do convidado. */
+    private var guestWifi: String
+        get() = prefs.getString("wifiName", "") ?: ""
+        set(value) = prefs.edit().putString("wifiName", value.trim()).apply()
+    private var guestWifiPassword: String
+        get() = prefs.getString("wifiPassword", "") ?: ""
+        set(value) = prefs.edit().putString("wifiPassword", value).apply()
     private lateinit var nextArrow: ImageView
     private var savedCount = 0
     private var deletedNumber = -1
@@ -202,6 +216,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         camera?.shutdown()
         worker.shutdown()
         viewer.shutdown()
+        links.stop()
         exporter.shutdown()
         super.onDestroy()
     }
@@ -242,6 +257,12 @@ class CabineActivity : Activity(), CameraSession.Listener {
             contentDescription = if (direction < 0) "Foto anterior" else "Próxima foto"
             visibility = View.GONE
             setOnClickListener { step(direction) }
+        }
+        qrOverlay = FrameLayout(this).apply {
+            setBackgroundColor(0xF20D0D10.toInt())
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener { hideQr() }
         }
         prevArrow = arrow(-1)
         nextArrow = arrow(1)
@@ -299,10 +320,17 @@ class CabineActivity : Activity(), CameraSession.Listener {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), 0, dp(18), 0)
-            addView(ui.primary(null, "Salvar ✓") { saveCurrent(announce = true) }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)))
+            // O principal: o convidado aponta o celular para o QR e baixa a foto na hora.
+            addView(ui.primary(R.drawable.ic_qr_code_2, "Baixar no celular") { showQr() }.apply {
+                contentDescription = "Baixar no celular"
+            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)))
             addView(LinearLayout(this@CabineActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(ui.row(R.drawable.ic_share, "Enviar", chevron = false) { shareCurrent() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(ui.row(R.drawable.ic_photo_library, "Salvar", chevron = false) { saveCurrent(announce = true) }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(ui.row(R.drawable.ic_share, "", chevron = false) { shareCurrent() }.apply {
+                    contentDescription = "Enviar"
+                    setPadding(dp(14), 0, 0, 0)
+                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
                 addView(ui.row(R.drawable.ic_print, "", chevron = false) { printCurrent() }.apply {
                     contentDescription = "Imprimir"
                     setPadding(dp(14), 0, 0, 0)
@@ -342,6 +370,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
             addView(flash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(qrOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         })
         updateCounter()
     }
@@ -419,6 +448,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
     /** Foto nova: a anterior é salva com o filtro escolhido, e a nova aparece com as miniaturas. */
     private fun showShot(shot: Shot) {
+        hideQr()
         leave(current)
         if (allFilters) saveAllFilters(shot)
         if (shot.number != deletedNumber) deletedNumber = -1
@@ -430,6 +460,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private fun step(direction: Int) {
         val shot = current ?: return
         val target = history.getOrNull(history.indexOf(shot) + direction) ?: return
+        hideQr()
         leave(shot)
         display(target, flash = false)
     }
@@ -650,6 +681,71 @@ class CabineActivity : Activity(), CameraSession.Listener {
         }
     }
 
+    /**
+     * QR para o convidado baixar a foto (com o filtro escolhido) no celular. Se o Wi-Fi do tablet
+     * estiver nos Ajustes, mostra antes o QR que conecta o celular nessa rede.
+     */
+    private fun showQr() {
+        val shot = current ?: return
+        save(shot, announce = false) { uri ->
+            if (uri == null || current !== shot) return@save
+            links.start()
+            val id = published.getOrPut(uri) {
+                links.publish("${shot.name.substringBeforeLast('.')}.jpg") { PhotoStore.readBytes(this, uri) }
+            }
+            val url = links.url(id)
+            if (url == null) {
+                Toast.makeText(this, "O tablet não está em nenhuma rede. Ligue o Wi-Fi ou o roteador (ponto de acesso) do tablet.", Toast.LENGTH_LONG).show()
+                return@save
+            }
+            DiagLog.add("cabine: QR de ${shot.name} em $url")
+            showQrOverlay(url)
+        }
+    }
+
+    private fun showQrOverlay(url: String) {
+        qrOverlay.removeAllViews()
+        val wifi = guestWifi
+        fun step(number: String?, title: String, subtitle: String, text: String) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(ui.text(listOfNotNull(number, title).joinToString("  "), 22f, Palette.GOLD, bold = true).apply { gravity = Gravity.CENTER })
+            addView(ImageView(this@CabineActivity).apply {
+                setImageBitmap(QrCode.encode(text).toBitmap(16))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = ui.rounded(Color.WHITE, 18)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                contentDescription = title
+            }, LinearLayout.LayoutParams(dp(QR_DP), dp(QR_DP)).apply { topMargin = dp(16) })
+            addView(ui.text(subtitle, 15f, Palette.TEXT2).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(QR_DP + 40), WRAP_CONTENT).apply { topMargin = dp(12) })
+        }
+        val landscape = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
+        val steps = LinearLayout(this).apply {
+            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            if (wifi.isNotEmpty()) {
+                addView(step("1", "Conecte no Wi-Fi", "Rede \"$wifi\"", PhotoLinkServer.wifiQr(wifi, guestWifiPassword)))
+                addView(View(this@CabineActivity), LinearLayout.LayoutParams(dp(56), dp(40)))
+            }
+            addView(step(if (wifi.isNotEmpty()) "2" else null, "Baixe a sua foto", "Abra o link e toque em Baixar a foto.", url))
+        }
+        qrOverlay.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(ui.text("Aponte a câmera do celular", 28f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER })
+            addView(steps, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
+            addView(ui.text("Toque na tela para voltar", 14f, Palette.TEXT3).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
+        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        qrOverlay.visibility = View.VISIBLE
+        main.removeCallbacks(hideQrLater)
+        main.postDelayed(hideQrLater, QR_TIMEOUT_MS)
+    }
+
+    private fun hideQr() {
+        main.removeCallbacks(hideQrLater)
+        if (::qrOverlay.isInitialized) qrOverlay.visibility = View.GONE
+    }
+
     /** Pergunta antes: a cabine fica com o convidado, e apagar não tem volta. */
     private fun confirmDelete() {
         val shot = current ?: return
@@ -673,6 +769,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         shot.rendered.clear()
         shot.data = null
         if (current === shot) {
+            hideQr()
             current = null
             renders.incrementAndGet()
             // Mostra a foto seguinte (ou a anterior, se era a última); sem nenhuma, volta a esperar.
@@ -716,6 +813,17 @@ class CabineActivity : Activity(), CameraSession.Listener {
             hint = "Nome do evento (sai na impressão)"
             setText(printFrame.title)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSingleLine()
+        }
+        val wifiName = EditText(this).apply {
+            hint = "Nome da rede (ex.: Revela-Cabine)"
+            setText(guestWifi)
+            setSingleLine()
+        }
+        val wifiPassword = EditText(this).apply {
+            hint = "Senha da rede"
+            setText(guestWifiPassword)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             setSingleLine()
         }
         val arts = listOfNotNull(if (printFrame.hasPortraitArt) "em pé" else null, if (printFrame.hasLandscapeArt) "deitada" else null)
@@ -762,6 +870,14 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 }
                 addView(ui.text("Toque num preset para removê-lo.", 12f, Palette.TEXT3), ui.wrap(4))
             }
+            addView(ui.cardTitle(R.drawable.ic_qr_code_2, "QR Code para o convidado").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(ui.text(
+                "O celular do convidado precisa estar na mesma rede do tablet. O mais fácil: ligue o roteador (ponto de acesso) do tablet " +
+                    "e escreva aqui o nome e a senha dele. O QR mostra primeiro o Wi-Fi e depois a foto. Não precisa de internet.",
+                12f, Palette.TEXT3,
+            ), ui.wrap(2))
+            addView(wifiName)
+            addView(wifiPassword)
             addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(title)
             addView(ui.row(R.drawable.ic_crop, if (arts.isEmpty()) "Usar a arte do evento (PNG)…" else "Arte: ${arts.joinToString(" e ")} · trocar…", onClick = close {
@@ -783,7 +899,8 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 13f, Palette.TEXT2,
             ))
             addView(ui.row(R.drawable.ic_key, "Inserir chave de ativação", onClick = close { askForKey() }), ui.matchWidth(48, 8))
-            addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 16))
+            addView(ui.row(R.drawable.ic_photo_camera, "Trocar para o Revela (modo fotógrafo)", onClick = close { HomeActivity.switchMode(this@CabineActivity) }), ui.matchWidth(48, 16))
+            addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 8))
             addView(ui.text("Revela Cabine ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(12))
         }
         dialog = AlertDialog.Builder(this)
@@ -791,6 +908,10 @@ class CabineActivity : Activity(), CameraSession.Listener {
             .setView(ScrollView(this).apply { addView(column) })
             .setPositiveButton("Fechar") { _, _ -> printFrame.title = title.text.toString() }
             .show()
+        dialog.setOnDismissListener {
+            guestWifi = wifiName.text.toString()
+            guestWifiPassword = wifiPassword.text.toString()
+        }
     }
 
     @Deprecated("Activity sem AndroidX: o retorno do seletor de arquivos ainda chega por aqui.")
@@ -1018,6 +1139,8 @@ class CabineActivity : Activity(), CameraSession.Listener {
         const val PREVIEW_PX = 2560
         const val THUMB_PX = 320
         const val EXPORT_PX = 4096
-        const val ACTIONS_DP = 230
+        const val ACTIONS_DP = 300
+        const val QR_DP = 300
+        const val QR_TIMEOUT_MS = 90_000L
     }
 }

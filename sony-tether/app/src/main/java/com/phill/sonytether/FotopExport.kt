@@ -55,7 +55,12 @@ class FotopSettings(context: Context) {
         get() = prefs.getInt("fotop.mode", 0)
         set(value) = prefs.edit().putInt("fotop.mode", value.coerceIn(0, 2)).apply()
 
-    fun wants(photo: SessionPhoto) = !photo.hidden && when (mode) {
+    /** Não manda as que a seleção automática separou (tremidas, olhos fechados, repetidas). */
+    var skipRejected: Boolean
+        get() = prefs.getBoolean("fotop.skipRejected", true)
+        set(value) = prefs.edit().putBoolean("fotop.skipRejected", value).apply()
+
+    fun wants(photo: SessionPhoto) = !photo.hidden && !(skipRejected && photo.rejected) && when (mode) {
         1 -> photo.favorite
         2 -> photo.rating >= 3
         else -> true

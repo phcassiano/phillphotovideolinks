@@ -157,11 +157,12 @@ Em outras Alpha os passos são parecidos:
 
 ## Revela Cabine
 
-Segundo app do mesmo código (flavor `cabine`, pacote `com.phill.sonytether.cabine`): só a foto
-em tela cheia e seis filtros prontos (Original, P&B, Sépia, Luz, Filme, Vibrante) para o
-convidado escolher na hora, com Salvar, Enviar e Imprimir. A foto anterior é salva sozinha com
-o filtro escolhido quando chega a próxima. Instala ao lado do Revela. Gerar:
-`./gradlew assembleCabineRelease` (o Revela completo é `assembleFullRelease`).
+Modo do mesmo app, escolhido na tela de abertura (o Revela pergunta "Revela" ou "Revela Cabine"
+e lembra o último; ao ligar a câmera no cabo, abre direto no último modo). Na Cabine fica só a
+foto em tela cheia, os filtros prontos e os presets importados, para o convidado escolher na
+hora, com Salvar, Enviar, Imprimir e **Baixar no celular** (QR Code da foto, servido pelo
+próprio tablet na rede local; com o nome e a senha do Wi-Fi nos Ajustes, aparece antes o QR que
+conecta o celular na rede). Troca de modo nos Ajustes de cada um. Gerar: `./gradlew assembleRelease`.
 
 ## Instalar no tablet
 

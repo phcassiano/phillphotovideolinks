@@ -168,6 +168,22 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     private var presentation: PresentationView? = null
     private var slideMode = 0
 
+    /** Seleção automática: marca tremidas, olhos fechados e repetidas assim que a foto chega. */
+    private var autoSelect: Boolean
+        get() = prefs().getBoolean(KEY_AUTO_SELECT, true)
+        set(value) = prefs().edit().putBoolean(KEY_AUTO_SELECT, value).apply()
+
+    /** Na exibição e no slideshow, pula as fotos que a seleção separou. */
+    private var showOnlyGood: Boolean
+        get() = prefs().getBoolean(KEY_SHOW_GOOD, true)
+        set(value) = prefs().edit().putBoolean(KEY_SHOW_GOOD, value).apply()
+
+    private val eyes by lazy { EyeCheck(this) }
+
+    /** Análise da sessão inteira numa fila própria: as fotos novas da câmera não esperam por ela. */
+    private val analyzer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var analyzing = false
+
     @Volatile
     private var logoCache: ByteArray? = null
 
@@ -284,6 +300,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         presetStrip.shutdown()
         processor.shutdownNow()
         detailer.shutdownNow()
+        analyzer.shutdownNow()
+        eyes.close()
         super.onDestroy()
     }
 
@@ -524,6 +542,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 photo.edited = result.edited
                 photo.editedWith = look.signature
             }
+            // Seleção automática na versão da tela (sem preset), antes de a foto ir para a Fotop.
+            val measure = if (result != null && autoSelect && photo.sharpness < 0) {
+                runCatching { PhotoCheck.measure(result.original, eyes) }.getOrNull()
+            } else {
+                null
+            }
             main.post {
                 if (result == null) {
                     setStatus("Não foi possível abrir ${photo.name}")
@@ -535,11 +559,15 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 }
                 photo.width = result.width
                 photo.height = result.height
+                val others = measure?.let { PhotoCheck.apply(photo, it, s.photos) }.orEmpty()
                 sessions.save(s)
                 if (shoot !== s) return@post
                 setThumb(photo, result.thumb)
                 show(photo, result.original, result.display, resetZoom = true)
-                setStatus("${photo.name} pronta${if (look.preset != null) ", com preset" else ""}")
+                val why = PhotoCheck.describe(photo.issues)
+                setStatus("${photo.name} pronta${if (look.preset != null) ", com preset" else ""}" + if (why.isEmpty()) "" else " · separada: ${why.joinToString(", ")}")
+                updateMarks(photo)
+                others.forEach { updateMarks(it); autoSale(it) }
                 autoSale(photo)
             }
         }
@@ -853,6 +881,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             setTextColor(Palette.TEXT)
             setPadding(0, dp(14), 0, dp(4))
         }
+        val skip = Switch(this).apply {
+            text = "Pular as separadas pela seleção automática (tremidas, olhos fechados, repetidas)"
+            isChecked = fotop.skipRejected
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(10), 0, dp(4))
+        }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
@@ -861,6 +895,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             })
             addView(ui.text("Quais fotos", 13f, Palette.TEXT, bold = true))
             addView(group)
+            addView(skip)
             addView(auto)
             addView(label("Esconder uma foto tira ela da pasta. Se você trocar o preset, toque em Preparar de novo para atualizar as que já estavam lá.", 12f, MUTED).apply {
                 setPadding(0, dp(8), 0, 0)
@@ -872,6 +907,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             .setPositiveButton("Preparar agora") { _, _ ->
                 fotop.mode = (group.checkedRadioButtonId - 1).coerceIn(0, 2)
                 fotop.auto = auto.isChecked
+                fotop.skipRejected = skip.isChecked
                 val wanted = shoot.photos.filter { fotop.wants(it) }
                 // Fotos que saíram da seleção (escondidas, sem ♥…) saem da pasta.
                 shoot.photos.filter { it.sale != null && !fotop.wants(it) }.forEach(::removeFromSale)
@@ -1550,6 +1586,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         1 -> !p.hidden && p.favorite
         2 -> !p.hidden && p.rating >= 3
         3 -> !p.hidden && p.rating >= 5
+        FILTER_GOOD -> !p.hidden && !p.rejected
+        FILTER_REJECTED -> !p.hidden && p.rejected
         else -> !p.hidden
     }
 
@@ -1680,8 +1718,10 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             menu.add(0, 1, 0, "Recortar e girar")
             menu.add(0, 2, 1, if (photo.hidden) "Mostrar de novo" else "Esconder")
             menu.add(0, 3, 2, "Apagar…")
+            if (photo.rejected) menu.add(0, 5, 3, "É boa: tirar da seleção (${PhotoCheck.short(photo.issues)})")
             setOnMenuItemClickListener {
                 when (it.itemId) {
+                    5 -> markGood(photo)
                     4 -> printPhotos(listOf(photo))
                     1 -> openCrop()
                     2 -> toggleHidden(photo)
@@ -1694,12 +1734,66 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     /** Segurar uma miniatura: esconder ou apagar sem precisar abrir a foto. */
     private fun photoMenu(photo: SessionPhoto) {
+        val items = listOfNotNull(
+            if (photo.hidden) "👁  Mostrar de novo" else "⊘  Esconder",
+            "🗑  Apagar…",
+            if (photo.rejected) "✓  É boa: tirar da seleção (${PhotoCheck.short(photo.issues)})" else null,
+        )
         AlertDialog.Builder(this)
-            .setTitle(photo.name)
-            .setItems(arrayOf(if (photo.hidden) "👁  Mostrar de novo" else "⊘  Esconder", "🗑  Apagar…")) { _, which ->
-                if (which == 0) toggleHidden(photo) else confirmDelete(photo)
+            .setTitle(listOf(photo.name, PhotoCheck.describe(photo.issues).joinToString(", ")).filter { it.isNotEmpty() }.joinToString(" · "))
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> toggleHidden(photo)
+                    1 -> confirmDelete(photo)
+                    else -> markGood(photo)
+                }
             }
             .show()
+    }
+
+    /** O fotógrafo discorda da seleção: a foto volta para as boas e não é mais marcada. */
+    private fun markGood(photo: SessionPhoto) {
+        photo.keep = true
+        photo.issues = 0
+        saveSession()
+        updateMarks(photo)
+        autoSale(photo)
+        if (photo === current) applyFilter()
+        setStatus("${photo.name} marcada como boa.")
+    }
+
+    /** Analisa as fotos da sessão que ainda não passaram pela seleção (de antes, ou importadas). */
+    private fun analyzeSession() {
+        if (analyzing) return
+        val s = shoot
+        val pending = s.photos.filter { it.sharpness < 0 && !it.deleted && it.original != null }
+        if (pending.isEmpty()) {
+            val n = s.photos.count { it.rejected }
+            Toast.makeText(this, "Todas já foram analisadas. $n separada(s).", Toast.LENGTH_LONG).show()
+            return
+        }
+        analyzing = true
+        pending.forEachIndexed { i, photo ->
+            analyzer.execute {
+                val data = photo.original?.let { PhotoStore.readBytes(this, it) }
+                val bitmap = data?.let { PhotoStore.decodePreview(it, 1280) }
+                val measure = bitmap?.let { runCatching { PhotoCheck.measure(it, eyes) }.getOrNull() }
+                main.post {
+                    if (measure != null && !photo.deleted) {
+                        PhotoCheck.apply(photo, measure, s.photos).forEach { updateMarks(it); autoSale(it) }
+                        updateMarks(photo)
+                        autoSale(photo)
+                    }
+                    setStatus("Seleção automática: ${i + 1} de ${pending.size}…")
+                    if (i == pending.size - 1) {
+                        analyzing = false
+                        sessions.save(s)
+                        applyFilter()
+                        setStatus("Seleção automática pronta: ${s.photos.count { it.rejected }} separada(s) de ${s.photos.size}.")
+                    }
+                }
+            }
+        }
     }
 
     private fun updateMarks(photo: SessionPhoto) {
@@ -1710,9 +1804,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             if (photo.rating > 0) "${photo.rating}★" else null,
             if (!photo.edit.isEmpty) "✎" else null,
             if (photo.printed > 0) "🖨" else null,
+            PhotoCheck.short(photo.issues),
         ).joinToString(" ")
         marks.text = text
         marks.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        // Separadas pela seleção ficam apagadinhas na fileira.
+        tiles[photo]?.image?.alpha = if (photo.rejected) 0.4f else 1f
     }
 
     private fun chooseFilter() {
@@ -1724,6 +1821,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 applyFilter()
                 dialog.dismiss()
             }
+            .setNeutralButton("Analisar a sessão") { _, _ -> analyzeSession() }
             .show()
     }
 
@@ -1738,7 +1836,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     private fun refreshGallery() {
         galleryPhotos = visiblePhotos()
-        slidePhotos = shoot.photos.filter { !it.hidden && (slideMode == 1 || it.favorite) }
+        slidePhotos = shoot.photos.filter { !it.hidden && (slideMode == 1 || it.favorite) && !(showOnlyGood && it.rejected) }
     }
 
     override val galleryTitle: String get() = shoot.name
@@ -1855,7 +1953,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     // ---- Exibição em tela cheia no tablet ----
 
-    override fun presentationPhotos(): List<SessionPhoto> = shoot.photos.filter { !it.hidden && (slideMode == 1 || it.favorite) }
+    override fun presentationPhotos(): List<SessionPhoto> = shoot.photos.filter { !it.hidden && (slideMode == 1 || it.favorite) && !(showOnlyGood && it.rejected) }
 
     override fun renderForPresentation(photo: SessionPhoto, done: (Bitmap?) -> Unit) {
         val uri = photo.original ?: return done(null)
@@ -1922,6 +2020,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             setTextColor(Palette.TEXT)
             setPadding(0, dp(10), 0, dp(4))
         }
+        val onlyGood = Switch(this).apply {
+            text = "Pular as separadas pela seleção (tremidas, olhos fechados, repetidas)"
+            isChecked = showOnlyGood
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(10), 0, dp(4))
+        }
         val numbers = Switch(this).apply {
             text = "Mostrar o número da foto no canto"
             isChecked = prefs().getBoolean(KEY_PRES_NUMBERS, false)
@@ -1939,6 +2043,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             addView(ui.text("Tempo de cada foto", 13f, Palette.TEXT, bold = true).apply { setPadding(0, dp(14), 0, 0) })
             addView(timeGroup)
             addView(numbers)
+            addView(onlyGood)
             addView(rotate)
             addView(label("Para sair: toque na tela e segure \"Sair\".", 12f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
         }
@@ -1950,6 +2055,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 val sec = (timeGroup.checkedRadioButtonId - 100).takeIf { it in seconds } ?: 6
                 prefs().edit().putInt(KEY_SLIDE_MODE, slideMode).putInt(KEY_PRES_SECONDS, sec).putBoolean(KEY_PRES_NUMBERS, numbers.isChecked).apply()
                 autoRotate = rotate.isChecked
+                showOnlyGood = onlyGood.isChecked
                 refreshGallery()
                 startPresentation(sec * 1000L, numbers.isChecked)
             }
@@ -2321,6 +2427,19 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 "Segurar a foto: vê sem o preset",
                 "Segurar uma miniatura: esconder ou apagar",
             )) addView(ui.text("•  $tip", 13f, Palette.TEXT2), ui.wrap(6))
+            addView(ui.cardTitle(R.drawable.ic_filter_list, "Seleção automática").apply { setPadding(0, dp(24), 0, dp(6)) })
+            addView(Switch(this@MainActivity).apply {
+                text = "Separar sozinho as tremidas, de olhos fechados e repetidas"
+                isChecked = autoSelect
+                setTextColor(Palette.TEXT)
+                setOnCheckedChangeListener { _, on -> autoSelect = on }
+            })
+            addView(ui.text(
+                "Nada é apagado: as separadas ficam apagadinhas, com o motivo, e saem da Fotop e da exibição. " +
+                    "Discordou? Segure a miniatura › É boa. Filtro \"Só as boas\" na fileira de fotos.",
+                12f, Palette.TEXT3,
+            ), ui.wrap(4))
+            addView(ui.row(R.drawable.ic_filter_list, "Analisar as fotos desta sessão agora", onClick = close { analyzeSession() }), ui.matchWidth(48, 8))
             addView(Switch(this@MainActivity).apply {
                 text = "No modo cliente e na exibição, girar a tela conforme a foto"
                 isChecked = autoRotate
@@ -2331,7 +2450,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                     followCurrentPhoto()
                 }
             })
-            addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 22))
+            addView(ui.row(R.drawable.ic_auto_awesome, "Trocar para a Revela Cabine (modo convidado)", onClick = close { HomeActivity.switchMode(this@MainActivity) }), ui.matchWidth(48, 22))
+            addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 8))
             addView(ui.text("Revela ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(14))
         }
         dialog = AlertDialog.Builder(this)
@@ -3230,8 +3350,12 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val RETRY_MIN_MS = 3000L
         const val RETRY_MAX_MS = 20000L
         const val GALLERY_THUMB_PX = 480
-        val FILTERS = arrayOf("Todas", "Favoritas", "3★ ou mais", "5★", "Escondidas")
+        val FILTERS = arrayOf("Todas", "Favoritas", "3★ ou mais", "5★", "Escondidas", "Só as boas (seleção automática)", "Separadas: tremidas, olhos fechados, repetidas")
         const val FILTER_HIDDEN = 4
+        const val FILTER_GOOD = 5
+        const val FILTER_REJECTED = 6
+        const val KEY_AUTO_SELECT = "autoSelect"
+        const val KEY_SHOW_GOOD = "showOnlyGood"
         const val MUTED = Palette.TEXT2
         const val THUMB_H = 64
         const val LINK_OFF = 0

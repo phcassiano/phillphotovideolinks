@@ -48,6 +48,16 @@ class SessionPhoto(val number: Int, var name: String) {
     @Volatile
     var deleted = false
 
+    /** Seleção automática: motivos (PhotoCheck.BLURRY…), nitidez (-1 = não analisada) e "impressão digital". */
+    var issues = 0
+    var sharpness = -1f
+    var hash = 0L
+
+    /** O fotógrafo disse que é boa: a seleção automática não marca mais. */
+    var keep = false
+
+    val rejected get() = issues != 0
+
     /** Tamanho da foto inteira, já de pé (0 enquanto não se sabe). */
     var width = 0
     var height = 0
@@ -92,6 +102,8 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                 .put("editedWith", p.editedWith).put("rating", p.rating).put("fav", p.favorite)
                 .put("hidden", p.hidden).put("printed", p.printed).put("sale", p.sale?.toString()).put("saleWith", p.saleWith).put("extras", JSONArray(p.extras.map { it.toString() }))
                 .put("w", p.width).put("h", p.height)
+                .apply { if (p.sharpness >= 0) put("issues", p.issues).put("sharp", p.sharpness.toDouble()).put("hash", p.hash) }
+                .apply { if (p.keep) put("keep", true) }
                 .apply { if (!p.edit.isEmpty) put("edit", p.edit.toJson()) })
         })
 
@@ -115,6 +127,10 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                     p.optJSONArray("extras")?.let { a -> for (k in 0 until a.length()) extras += Uri.parse(a.getString(k)) }
                     width = p.optInt("w")
                     height = p.optInt("h")
+                    issues = p.optInt("issues")
+                    sharpness = p.optDouble("sharp", -1.0).toFloat()
+                    hash = p.optLong("hash")
+                    keep = p.optBoolean("keep")
                     edit = PhotoEdit.fromJson(p.optJSONObject("edit"))
                 }
             }

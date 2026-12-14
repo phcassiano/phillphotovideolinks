@@ -13,8 +13,10 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 36
-        versionName = "0.9.23-beta"
+        versionCode = 37
+        versionName = "0.10.0-beta"
+        // Tablets Android são ARM: as bibliotecas nativas do detector de rostos só para eles.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // A chave de assinatura fica FORA do repositório (quem tem a chave consegue publicar
@@ -30,20 +32,6 @@ android {
             storePassword = signing.getProperty("storePassword")
             keyAlias = signing.getProperty("keyAlias")
             keyPassword = signing.getProperty("keyPassword")
-        }
-    }
-
-    // Dois apps do mesmo código: o Revela completo e a Revela Cabine (só a foto e os filtros
-    // para o convidado escolher na hora), que instala ao lado, com ícone e nome próprios.
-    flavorDimensions += "app"
-    productFlavors {
-        create("full") {
-            dimension = "app"
-        }
-        create("cabine") {
-            dimension = "app"
-            applicationIdSuffix = ".cabine"
-            versionNameSuffix = "-cabine"
         }
     }
 
@@ -79,11 +67,14 @@ android {
     }
     lint {
         // App de uso próprio: textos fixos em português, sem tradução.
-        disable += setOf("SetTextI18n", "ObsoleteSdkInt")
+        // AppCompatCustomView: o app não usa AppCompat (o aviso apareceu com o ML Kit, que traz a biblioteca).
+        disable += setOf("SetTextI18n", "ObsoleteSdkInt", "AppCompatCustomView")
     }
 }
 
 dependencies {
+    // Seleção automática: olhos fechados, com o detector de rostos que roda no tablet (sem internet).
+    implementation("com.google.mlkit:face-detection:16.1.7")
     testImplementation("junit:junit:4.13.2")
     // Cliente FTP de verdade para testar o servidor do app.
     testImplementation("commons-net:commons-net:3.11.1")
