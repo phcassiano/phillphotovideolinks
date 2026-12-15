@@ -515,7 +515,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         hint.text = if (camera != null) "Pronto. Dispare na câmera para ver a primeira foto." else if (ftp?.running == true) "Pronto. Fotografe: as fotos chegam pelo Wi-Fi." else "Conecte a câmera pelo cabo USB ou pelo Wi-Fi"
         updateRatingBar()
         shareButton.isEnabled = false
-        sessionButton.text = "${s.label}"
+        sessionButton.text = tileText("Sessão", s.label)
         for (p in s.photos) addTile(p, atStart = true)
         // Miniaturas pelo sistema, sem abrir cada foto inteira.
         val list = s.photos.toList()
@@ -1036,7 +1036,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     internal fun applyFilter() {
         for ((p, tile) in tiles) tile.frame.visibility = if (matches(p)) View.VISIBLE else View.GONE
-        filterButton.text = "Mostrar: ${FILTERS[filter]}"
+        filterButton.text = tileText("Mostrar", FILTERS[filter])
         updateCounter()
         refreshGallery()
     }

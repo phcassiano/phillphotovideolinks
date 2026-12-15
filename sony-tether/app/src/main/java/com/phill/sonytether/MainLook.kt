@@ -71,13 +71,18 @@ internal fun MainActivity.lookChanged(rerender: Boolean = true) {
     val ignored = entry?.preset?.ignored.orEmpty()
     presetNote.text = if (ignored.isEmpty()) "" else "Não reproduzido neste app: ${ignored.joinToString(", ")}"
     presetNote.visibility = if (ignored.isEmpty()) View.GONE else View.VISIBLE
-    watermarkButton.text = "Marca d'água, galeria e impressão"
     watermarkLabel = when {
         stamp == null && watermark.enabled -> "marca d'água sem logo nem texto"
         stamp == null -> "marca d'água desligada"
         watermark.hasLogo -> "marca d'água com logo"
         else -> "marca d'água \"${watermark.text.trim()}\""
     }
+    watermarkButton.text = tileText("Sua marca", when {
+        stamp == null && watermark.enabled -> "Sem logo nem texto"
+        stamp == null -> "Sem marca d'água"
+        watermark.hasLogo -> "Com logo"
+        else -> "\"${watermark.text.trim()}\""
+    })
     presetStrip.highlight()
     if (lastAmount != library.amount) {
         if (lastAmount >= 0) presetStrip.refresh()

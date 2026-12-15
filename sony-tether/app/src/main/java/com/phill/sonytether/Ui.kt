@@ -47,6 +47,14 @@ class RowButton(context: Context) : Button(context) {
 }
 
 /** Peças da tela feitas em código: cartões, linhas com ícone, botões. */
+/** Texto de bloco: o nome em cima e, menor e mais apagado, o estado atual embaixo. */
+fun tileText(title: String, detail: String): CharSequence =
+    android.text.SpannableString("$title\n$detail").apply {
+        val start = title.length + 1
+        setSpan(android.text.style.RelativeSizeSpan(0.86f), start, length, 0)
+        setSpan(android.text.style.ForegroundColorSpan(Palette.TEXT2), start, length, 0)
+    }
+
 class Ui(private val context: Context) {
     private val density = context.resources.displayMetrics.density
 

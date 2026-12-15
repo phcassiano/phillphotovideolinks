@@ -354,5 +354,5 @@ internal fun MainActivity.chooseFrame() {
 }
 
 internal fun MainActivity.updateFrameButton() {
-    frameButton.text = "Guia na tela: ${Frames.ALL[frameIndex].name}"
+    frameButton.text = tileText("Guia na tela", Frames.ALL[frameIndex].name)
 }

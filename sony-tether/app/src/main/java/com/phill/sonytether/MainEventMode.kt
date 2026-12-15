@@ -70,7 +70,7 @@ internal fun MainActivity.updateEventButton() {
         LiveTarget.values().filter { live.getValue(it).auto }.forEach { add(it.title) }
         if (server?.running == true) add("galeria")
     }
-    eventButton.text = if (on) "Ligado: ${parts.joinToString(", ").ifEmpty { "nada marcado" }}" else "Desligado · tocar para ligar"
+    eventButton.text = if (on) tileText("Modo evento ligado", parts.joinToString(", ").ifEmpty { "nada marcado" }) else tileText("Modo evento desligado", "toque para ligar")
     eventButton.setTextColor(if (on) Palette.GOLD else Palette.TEXT)
 }
 

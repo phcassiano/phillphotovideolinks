@@ -360,35 +360,34 @@ internal fun MainActivity.buildUi() {
         setPadding(dp(16), dp(6), dp(16), dp(24))
     }.also { pages += it }
 
-    // Aba Captura: conexão e sessão.
+    // Aba Captura: conexão, sessão e Modo evento.
     status = ui.text("Ligue a câmera no cabo USB ou receba as fotos pelo Wi-Fi.", 13f, Palette.TEXT2)
     ftpButton = ui.row(R.drawable.ic_wifi, "Receber pelo Wi-Fi da câmera") { ftpDialog() }
     connectButton = ui.primary(R.drawable.ic_usb, "Conectar pelo cabo USB") {
         askedPermissionFor = null
         connect()
     }
-    sessionButton = ui.row(R.drawable.ic_folder, "") { chooseSession() }
-    filterButton = ui.row(R.drawable.ic_filter_list, "") { chooseFilter() }
+    sessionButton = ui.tile(R.drawable.ic_folder, "Sessão") { chooseSession() }
+    filterButton = ui.tile(R.drawable.ic_filter_list, "Mostrar") { chooseFilter() }
     counter = ui.text("Nenhuma foto ainda", 12f, Palette.TEXT3)
-    eventButton = ui.row(R.drawable.ic_auto_awesome, "") { chooseEventMode() }
+    eventButton = ui.tile(R.drawable.ic_auto_awesome, "Modo evento") { chooseEventMode() }
     eventStatus = ui.text("", 12f, Palette.TEXT3).apply { visibility = View.GONE }
     showCounter = ui.text("", 12f, Palette.TEXT3).apply { visibility = View.GONE }
     page().apply {
         addView(ui.card().apply {
             addView(ui.cardTitle(R.drawable.ic_usb, "Câmera"))
             addView(status)
-            addView(connectButton, ui.matchWidth(48, 14))
+            addView(connectButton, ui.matchWidth(52, 14))
             addView(ftpButton, ui.matchWidth(48, 8))
         }, ui.wrap())
         addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Modo evento"))
-            addView(eventButton, ui.matchWidth(48))
+            addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Evento"))
+            addView(eventButton, ui.matchWidth(92))
             addView(eventStatus, ui.wrap(10))
         }, ui.wrap(12))
         addView(ui.card().apply {
             addView(ui.cardTitle(R.drawable.ic_photo_library, "Sessão"))
-            addView(sessionButton, ui.matchWidth(48))
-            addView(filterButton, ui.matchWidth(48, 8))
+            addView(ui.grid(sessionButton, filterButton, heightDp = 104))
             addView(counter, ui.wrap(12))
         }, ui.wrap(12))
     }
@@ -398,7 +397,7 @@ internal fun MainActivity.buildUi() {
         library.activeFile = file
         lookChanged()
     }
-    presetButton = ui.row(R.drawable.ic_tune, "Presets") { choosePreset() }
+    presetButton = ui.row(R.drawable.ic_tune, "Presets", chevron = false) { choosePreset() }
     amountLabel = ui.text("", 13f, Palette.GOLD, bold = true)
     amountBar = SeekBar(this).apply {
         max = 100
@@ -419,10 +418,10 @@ internal fun MainActivity.buildUi() {
         })
     }
     presetNote = ui.text("", 12f, Palette.TEXT3)
-    editPanelButton = ui.row(R.drawable.ic_tune, "Luz e cor", chevron = false) { toggleEditor() }
-    cropPanelButton = ui.row(R.drawable.ic_crop, "Recortar", chevron = false) { openCrop() }
-    watermarkButton = ui.row(R.drawable.ic_branding_watermark, "Sua marca") { chooseBrand() }
-    frameButton = ui.row(R.drawable.ic_crop, "Guia na tela: Nenhuma") { chooseFrame() }
+    editPanelButton = ui.tile(R.drawable.ic_tune, "Luz e cor") { toggleEditor() }
+    cropPanelButton = ui.tile(R.drawable.ic_crop, "Recortar") { openCrop() }
+    watermarkButton = ui.tile(R.drawable.ic_branding_watermark, "Sua marca") { chooseBrand() }
+    frameButton = ui.tile(R.drawable.ic_visibility, "Guia na tela") { chooseFrame() }
     page().apply {
         addView(ui.card().apply {
             addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Preset do Lightroom"))
@@ -436,23 +435,18 @@ internal fun MainActivity.buildUi() {
             addView(presetNote, ui.wrap(4))
             addView(LinearLayout(this@buildUi).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(presetButton, LinearLayout.LayoutParams(0, dp(44), 1f))
+                addView(presetButton, LinearLayout.LayoutParams(0, dp(46), 1f))
                 addView(ui.row(R.drawable.ic_upload_file, "Importar", chevron = false) { importPreset() },
-                    LinearLayout.LayoutParams(WRAP_CONTENT, dp(44)).apply { marginStart = dp(8) })
+                    LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(10) })
             }, ui.wrap(10))
         }, ui.wrap())
         addView(ui.card().apply {
             addView(ui.cardTitle(R.drawable.ic_photo_camera, "Esta foto"))
-            addView(LinearLayout(this@buildUi).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(editPanelButton, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(cropPanelButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8) })
-            })
-            addView(frameButton, ui.matchWidth(48, 8))
+            addView(ui.grid(editPanelButton, cropPanelButton, heightDp = 88))
         }, ui.wrap(12))
         addView(ui.card().apply {
-            addView(ui.cardTitle(R.drawable.ic_branding_watermark, "Sua marca"))
-            addView(watermarkButton, ui.matchWidth(48))
+            addView(ui.cardTitle(R.drawable.ic_branding_watermark, "Na tela e na entrega"))
+            addView(ui.grid(frameButton, watermarkButton, heightDp = 104))
         }, ui.wrap(12))
     }
 
