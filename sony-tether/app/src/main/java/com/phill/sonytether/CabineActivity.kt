@@ -284,7 +284,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             }, LinearLayout.LayoutParams(dp(96), dp(96)))
             addView(ui.text("Sorria! A foto aparece aqui", 26f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER }, ui.wrap(24))
             addView(ui.text("e você escolhe o filtro na hora.", 18f, Palette.TEXT2).apply { gravity = Gravity.CENTER }, ui.wrap(8))
-            addView(ui.primary(R.drawable.ic_usb, "Conectar câmera") {
+            addView(ui.primary(R.drawable.ic_usb, "Conectar pelo cabo USB") {
                 askedPermissionFor = null
                 connect()
             }.apply { setPadding(dp(22), 0, dp(26), 0) }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)).apply { topMargin = dp(32) })
@@ -296,19 +296,26 @@ class CabineActivity : Activity(), CameraSession.Listener {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(12), dp(10), dp(22))
+            setPadding(dp(16), dp(14), dp(16), dp(22))
             background = ui.gradient(GradientDrawable.Orientation.TOP_BOTTOM, 0x99000000.toInt(), 0x00000000)
-            addView(statusDot)
-            addView(statusText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
-            addView(counter)
+            addView(LinearLayout(this@CabineActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ui.rounded(0xB3141418.toInt(), 20, 0x33FFFFFF)
+                setPadding(dp(14), dp(8), dp(16), dp(8))
+                addView(statusDot)
+                addView(statusText, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+                addView(counter, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(View(this@CabineActivity), LinearLayout.LayoutParams(0, 1, 1f))
             addView(ImageView(this@CabineActivity).apply {
                 setImageResource(R.drawable.ic_settings)
-                imageTintList = ColorStateList.valueOf(0xB3FFFFFF.toInt())
+                imageTintList = ColorStateList.valueOf(0xE6FFFFFF.toInt())
                 contentDescription = "Ajustes"
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = ui.ripple(null, 20)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = ui.ripple(ui.rounded(0xB3141418.toInt(), 22, 0x33FFFFFF), 22)
                 setOnClickListener { showSettings() }
-            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(12) })
+            }, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
 
         // Embaixo: a foto em cada filtro (toque para escolher) e as ações.
@@ -317,29 +324,32 @@ class CabineActivity : Activity(), CameraSession.Listener {
             setPadding(dp(16), 0, dp(8), 0)
         }
         buildCards()
+        fun action(icon: Int, name: String, color: Int = Palette.GOLD, onClick: () -> Unit) = ui.tile(icon, name, onClick = onClick).apply {
+            contentDescription = name
+            textSize = 12.5f
+            compoundDrawablePadding = dp(4)
+            setPadding(dp(4), dp(10), dp(4), dp(8))
+            compoundDrawableTintList = ColorStateList.valueOf(color)
+        }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), 0, dp(18), 0)
             // O principal: o convidado aponta o celular para o QR e baixa a foto na hora.
             addView(ui.primary(R.drawable.ic_qr_code_2, "Baixar no celular") { showQr() }.apply {
                 contentDescription = "Baixar no celular"
-            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)))
+                textSize = 17f
+            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(56)))
             addView(LinearLayout(this@CabineActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(ui.row(R.drawable.ic_photo_library, "Salvar", chevron = false) { saveCurrent(announce = true) }, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(ui.row(R.drawable.ic_share, "", chevron = false) { shareCurrent() }.apply {
-                    contentDescription = "Enviar"
-                    setPadding(dp(14), 0, 0, 0)
-                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
-                addView(ui.row(R.drawable.ic_print, "", chevron = false) { printCurrent() }.apply {
-                    contentDescription = "Imprimir"
-                    setPadding(dp(14), 0, 0, 0)
-                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
-                addView(ui.row(R.drawable.ic_delete_outline, "", chevron = false) { confirmDelete() }.apply {
-                    contentDescription = "Apagar"
-                    setPadding(dp(14), 0, 0, 0)
-                }, LinearLayout.LayoutParams(dp(56), dp(48)).apply { marginStart = dp(8) })
-            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(48)).apply { topMargin = dp(10) })
+                listOf(
+                    action(R.drawable.ic_photo_library, "Salvar") { saveCurrent(announce = true) },
+                    action(R.drawable.ic_share, "Enviar") { shareCurrent() },
+                    action(R.drawable.ic_print, "Imprimir") { printCurrent() },
+                    action(R.drawable.ic_delete_outline, "Apagar", Palette.RED) { confirmDelete() },
+                ).forEachIndexed { i, v ->
+                    addView(v, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) marginStart = dp(8) })
+                }
+            }, LinearLayout.LayoutParams(dp(ACTIONS_DP), dp(68)).apply { topMargin = dp(8) })
         }
         bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -356,16 +366,16 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(photo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(120) })
+            addView(photo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(140) })
             addView(empty, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(filterName, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             addView(prevArrow, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.START or Gravity.CENTER_VERTICAL).apply {
                 marginStart = dp(16)
-                bottomMargin = dp(120)
+                bottomMargin = dp(140)
             })
             addView(nextArrow, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.END or Gravity.CENTER_VERTICAL).apply {
                 marginEnd = dp(16)
-                bottomMargin = dp(120)
+                bottomMargin = dp(140)
             })
             addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -401,7 +411,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 setOnClickListener { choose(f) }
             }
             cards += f to card
-            filterRow.addView(card, LinearLayout.LayoutParams(dp(150), dp(112)).apply { marginEnd = dp(12) })
+            filterRow.addView(card, LinearLayout.LayoutParams(dp(164), dp(132)).apply { marginEnd = dp(12) })
         }
     }
 
@@ -1139,7 +1149,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         const val PREVIEW_PX = 2560
         const val THUMB_PX = 320
         const val EXPORT_PX = 4096
-        const val ACTIONS_DP = 300
+        const val ACTIONS_DP = 320
         const val QR_DP = 300
         const val QR_TIMEOUT_MS = 90_000L
     }
