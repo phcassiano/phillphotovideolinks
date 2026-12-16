@@ -136,6 +136,47 @@ class CabineScreenshotTest {
         frame.clearArt()
     }
 
+    /** Foto na moldura ligada: a tela mostra a foto já dentro da arte do evento (deitada). */
+    @Test
+    fun framedOnScreenLandscape() = framedOnScreen(portrait = false, "cabine-10-foto-na-moldura.png")
+
+    /** O mesmo com a foto em pé: usa a arte em pé, inteira. */
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun framedOnScreenPortrait() = framedOnScreen(portrait = true, "cabine-11-foto-na-moldura-em-pe.png")
+
+    private fun framedOnScreen(portrait: Boolean, name: String) {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val arts = listOfNotNull(System.getenv("FRAME_PORTRAIT"), System.getenv("FRAME_LANDSCAPE")).map(::File).filter { it.exists() }
+        assumeTrue(arts.size == 2)
+        val source = System.getenv("PHOTO")?.let { File(it).readBytes() }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        assumeTrue(source != null)
+        val frame = PrintFrame(androidx_context())
+        arts.forEach { frame.setArt(it.readBytes()) }
+        androidx_context().getSharedPreferences("cabine", android.content.Context.MODE_PRIVATE).edit().putBoolean("framedOnScreen", true).commit()
+        // A amostra já vem emoldurada: usa só a área da foto (a janela da arte deitada).
+        val picture = if (portrait) portraitFrom(source!!) else Bitmap.createBitmap(source!!, 50, 50, 1700, 850)
+        val data = ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        try {
+            val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+            org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+            activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 4, "Cabine_004.jpg"), data, null)
+            Thread.sleep(4000)
+            settle()
+            val root = activity.window.decorView
+            val shown = (root.findViewWithContentDescription("Foto") as? android.widget.ImageView)?.drawable
+                ?: CabineActivity::class.java.getDeclaredField("photo").apply { isAccessible = true }.get(activity).let { (it as android.widget.ImageView).drawable }
+            // A tela mostra a página montada (2:3), não a foto solta.
+            val ratio = shown!!.intrinsicWidth.toFloat() / shown.intrinsicHeight
+            org.junit.Assert.assertEquals(if (portrait) 2f / 3 else 3f / 2, ratio, 0.02f)
+            save(root, File(dir, name))
+        } finally {
+            frame.clearArt()
+            androidx_context().getSharedPreferences("cabine", android.content.Context.MODE_PRIVATE).edit().remove("framedOnScreen").commit()
+        }
+    }
+
     /** Apagar: pergunta antes e, confirmado, a tela volta a esperar a próxima foto. */
     @Test
     fun deletePhoto() {

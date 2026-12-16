@@ -61,6 +61,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
         @Volatile var preview: Bitmap? = null
         val thumbs = ConcurrentHashMap<String, Bitmap>()
         val rendered = ConcurrentHashMap<String, Bitmap>()
+
+        /** A foto já dentro da moldura, por filtro e moldura (só com "foto na moldura" ligado). */
+        val framed = ConcurrentHashMap<String, Bitmap>()
         var filter: CabineFilters.Filter = CabineFilters.ALL[0]
 
         /** Arquivo salvo com o filtro (e qual filtro era), para não salvar duas vezes igual. */
@@ -106,9 +109,35 @@ class CabineActivity : Activity(), CameraSession.Listener {
         }
 
     private fun applyRotation() {
-        val shown = current?.preview
+        // Gira pela imagem da tela: com a moldura, é a página montada (que pode ter outra orientação).
+        val shown = photo.drawable?.takeIf { it.intrinsicWidth > 0 && current != null }
         if (!autoRotate) PhotoOrientation.release(this, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-        else if (shown != null) PhotoOrientation.follow(this, shown.width, shown.height)
+        else if (shown != null) PhotoOrientation.follow(this, shown.intrinsicWidth, shown.intrinsicHeight)
+    }
+
+    /**
+     * Foto na moldura: o convidado já vê a foto dentro da arte do evento, e é assim que ela vai
+     * para o celular (QR), para o envio e para a impressão.
+     */
+    private var framedMode: Boolean
+        get() = prefs.getBoolean("framedOnScreen", false)
+        set(value) {
+            prefs.edit().putBoolean("framedOnScreen", value).apply()
+            current?.let { display(it, flash = false) }
+        }
+
+    /** Chave do arquivo salvo: o filtro e, com a moldura, o "+moldura" (são arquivos diferentes). */
+    private fun saveKey(filter: CabineFilters.Filter, framed: Boolean) = if (framed) "${filter.id}+moldura" else filter.id
+
+    /** A foto filtrada dentro da moldura, para a tela (fora da thread da tela). */
+    private fun framedPreview(shot: Shot, filter: CabineFilters.Filter, filtered: Bitmap, frame: PrintFrame.Snapshot): Bitmap {
+        val key = "${filter.id}|${frame.signature}"
+        shot.framed[key]?.let { return it }
+        val page = PrintLayout.compose(filtered, frame)
+        val small = PhotoStore.scaled(page, PREVIEW_PX)
+        if (small !== page) page.recycle()
+        shot.framed[key] = small
+        return small
     }
     private val renders = AtomicInteger()
 
@@ -366,16 +395,16 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(photo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(140) })
+            addView(photo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { bottomMargin = dp(172) })
             addView(empty, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(filterName, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             addView(prevArrow, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.START or Gravity.CENTER_VERTICAL).apply {
                 marginStart = dp(16)
-                bottomMargin = dp(140)
+                bottomMargin = dp(172)
             })
             addView(nextArrow, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.END or Gravity.CENTER_VERTICAL).apply {
                 marginEnd = dp(16)
-                bottomMargin = dp(140)
+                bottomMargin = dp(172)
             })
             addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -481,10 +510,11 @@ class CabineActivity : Activity(), CameraSession.Listener {
      */
     private fun leave(shot: Shot?) {
         shot ?: return
-        if (!allFilters && (shot.saved == null || shot.savedFilter != shot.filter.id)) save(shot, announce = false)
+        if (!allFilters && (shot.saved == null || shot.savedFilter != saveKey(shot.filter, framedMode))) save(shot, announce = false)
         shot.preview = null
         shot.thumbs.clear()
         shot.rendered.clear()
+        shot.framed.clear()
         if (shot.original != null) shot.data = null
     }
 
@@ -510,7 +540,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
         updateNav()
         updateCounter()
         for ((f, card) in cards) (card.getChildAt(0) as ImageView).setImageBitmap(shot.thumbs[f.id])
-        shot.rendered[shot.filter.id]?.let { photo.setImageBitmap(it) }
+        val inFrame = framedMode
+        val frame = printFrame.snapshot("Revela", "")
+        if (!inFrame) shot.rendered[shot.filter.id]?.let { photo.setImageBitmap(it) }
         val ticket = renders.incrementAndGet()
         viewer.execute {
             if (current !== shot) return@execute // já passou para outra
@@ -522,8 +554,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
             shot.preview = preview
             shot.rendered[CabineFilters.ALL[0].id] = preview
             val filter = shot.filter
-            val shown = shot.rendered[filter.id]
+            val filtered = shot.rendered[filter.id]
                 ?: (CabineFilters.look(filter)?.apply(PhotoStore.scaled(preview, PREVIEW_PX)) ?: preview).also { shot.rendered[filter.id] = it }
+            val shown = if (inFrame) framedPreview(shot, filter, filtered, frame) else filtered
             main.post {
                 if (current === shot && ticket == renders.get()) {
                     photo.setImageBitmap(shown)
@@ -549,28 +582,40 @@ class CabineActivity : Activity(), CameraSession.Listener {
         filterName.animate().cancel()
         filterName.alpha = 1f
         filterName.animate().alpha(0f).setStartDelay(500).setDuration(600).start()
-        shot.rendered[filter.id]?.let {
+        val inFrame = framedMode
+        val frame = printFrame.snapshot("Revela", "")
+        if (!inFrame) shot.rendered[filter.id]?.let {
             photo.setImageBitmap(it)
             return
         }
         val ticket = renders.incrementAndGet()
         viewer.execute {
             if (current !== shot) return@execute
-            val preview = shot.preview ?: bytes(shot)?.let { PhotoStore.decodePreview(it, PREVIEW_PX) }?.also { shot.preview = it } ?: return@execute
-            val out = CabineFilters.look(filter)?.apply(PhotoStore.scaled(preview, PREVIEW_PX)) ?: preview
-            shot.rendered[filter.id] = out
-            main.post { if (current === shot && shot.filter === filter && ticket == renders.get()) photo.setImageBitmap(out) }
+            val filtered = shot.rendered[filter.id] ?: run {
+                val preview = shot.preview ?: bytes(shot)?.let { PhotoStore.decodePreview(it, PREVIEW_PX) }?.also { shot.preview = it } ?: return@execute
+                (CabineFilters.look(filter)?.apply(PhotoStore.scaled(preview, PREVIEW_PX)) ?: preview).also { shot.rendered[filter.id] = it }
+            }
+            val out = if (inFrame) framedPreview(shot, filter, filtered, frame) else filtered
+            main.post {
+                if (current === shot && shot.filter === filter && ticket == renders.get()) {
+                    photo.setImageBitmap(out)
+                    applyRotation()
+                }
+            }
         }
     }
 
     /** Salva em resolução cheia com o filtro escolhido (fora da thread da tela). */
     private fun save(shot: Shot, announce: Boolean, then: ((Uri?) -> Unit)? = null) {
         val filter = shot.filter
-        if (shot.saved != null && shot.savedFilter == filter.id) {
+        val inFrame = framedMode
+        val key = saveKey(filter, inFrame)
+        val frame = printFrame.snapshot("Revela", "")
+        if (shot.saved != null && shot.savedFilter == key) {
             then?.invoke(shot.saved)
             return
         }
-        shot.allSaved[filter.id]?.let { uri ->
+        if (!inFrame) shot.allSaved[filter.id]?.let { uri ->
             // Já salva no modo dos 5 filtros: usa esse arquivo.
             shot.saved = uri
             shot.savedFilter = filter.id
@@ -581,8 +626,10 @@ class CabineActivity : Activity(), CameraSession.Listener {
         val data = shot.data // pode sair da memória enquanto espera na fila
         worker.execute {
             val full = (data ?: bytes(shot))?.let { PhotoStore.decodePreview(it, EXPORT_PX) }
-            val out = full?.let { CabineFilters.look(filter)?.apply(it) ?: it }
-            val name = "${shot.name.substringBeforeLast('.')}_${filter.id}.jpg"
+            val filtered = full?.let { CabineFilters.look(filter)?.apply(it) ?: it }
+            // Na moldura: a página 10×15 montada, a mesma que sai na impressão.
+            val out = if (inFrame && filtered != null) PrintLayout.compose(filtered, frame).also { if (it !== filtered) filtered.recycle() } else filtered
+            val name = "${shot.name.substringBeforeLast('.')}_${filter.id}${if (inFrame) "_moldura" else ""}.jpg"
             val uri = out?.let { PhotoStore.saveJpeg(this, session.folder, name, it) }
             out?.recycle()
             main.post {
@@ -593,7 +640,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 if (uri != null) {
                     if (shot.saved == null) savedCount++
                     shot.saved = uri
-                    shot.savedFilter = filter.id
+                    shot.savedFilter = key
                     updateCounter()
                     if (announce) Toast.makeText(this, "Salva com ${filter.name} ✓", Toast.LENGTH_SHORT).show()
                 } else {
@@ -671,6 +718,13 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private fun printCurrent() {
         val shot = current ?: return
         val frame = printFrame.snapshot("Revela", "")
+        if (framedMode) {
+            save(shot, announce = false) { uri ->
+                uri ?: return@save
+                runCatching { PhotoPrinting.print(this, "Revela Cabine", listOf(uri)) }
+            }
+            return
+        }
         save(shot, announce = false) { uri ->
             uri ?: return@save
             worker.execute {
@@ -890,6 +944,14 @@ class CabineActivity : Activity(), CameraSession.Listener {
             addView(wifiPassword)
             addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(title)
+            addView(android.widget.Switch(this@CabineActivity).apply {
+                text = "Foto já dentro da moldura na tela"
+                isChecked = framedMode
+                setTextColor(Palette.TEXT)
+                setPadding(0, dp(12), 0, dp(4))
+                setOnCheckedChangeListener { _, on -> framedMode = on }
+            })
+            addView(ui.text("O convidado vê a foto na moldura do evento e recebe assim no celular, no envio e na impressão.", 12f, Palette.TEXT3), ui.wrap(2))
             addView(ui.row(R.drawable.ic_crop, if (arts.isEmpty()) "Usar a arte do evento (PNG)…" else "Arte: ${arts.joinToString(" e ")} · trocar…", onClick = close {
                 printFrame.title = title.text.toString()
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
@@ -898,6 +960,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             }), ui.matchWidth(48, 8))
             if (arts.isNotEmpty()) addView(ui.row(R.drawable.ic_delete_outline, "Voltar para a moldura padrão", chevron = false, onClick = close {
                 printFrame.clearArt()
+                frameChanged()
             }), ui.matchWidth(48, 8))
             addView(ui.cardTitle(R.drawable.ic_workspace_premium, "Assinatura").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(ui.text(
@@ -935,6 +998,14 @@ class CabineActivity : Activity(), CameraSession.Listener {
         if (requestCode != REQUEST_ART || resultCode != RESULT_OK) return
         val saved = data?.data?.let { PhotoStore.readBytes(this, it) }?.let { printFrame.setArt(it) }
         Toast.makeText(this, saved?.let { "Arte $it salva." } ?: "Não consegui abrir essa imagem.", Toast.LENGTH_LONG).show()
+        frameChanged()
+    }
+
+    /** Trocou a arte: a foto da tela, se estiver na moldura, é montada de novo. */
+    private fun frameChanged() {
+        val shot = current ?: return
+        shot.savedFilter = shot.savedFilter.takeUnless { framedMode }
+        if (framedMode) display(shot, flash = false)
     }
 
     private fun importPresets() {
