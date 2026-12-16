@@ -88,9 +88,7 @@ class CabineScreenshotTest {
         assumeTrue(dir != null)
         val source = System.getenv("PHOTO")?.let { File(it).readBytes() }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
             ?: Bitmap.createBitmap(1800, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFE07A4F.toInt()) }
-        // Recorta um retrato (2:3) do meio da foto de exemplo.
-        val w = source.height * 2 / 3
-        val portrait = Bitmap.createBitmap(source, (source.width - w) / 2, 0, w, source.height)
+        val portrait = portraitFrom(source)
         val data = ByteArrayOutputStream().also { portrait.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
         val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
         org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
@@ -104,6 +102,38 @@ class CabineScreenshotTest {
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
         File(dir, "cabine-4-vertical.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /**
+     * Uma foto em pé (2:3) tirada de dentro da foto de exemplo. A amostra do evento já sai com a
+     * moldura deitada aplicada: recorta só a área da foto (a janela da moldura, 50..1750 × 50..900
+     * numa amostra de 1800 × 1200), senão a moldura aparece cortada no meio da foto em pé.
+     */
+    private fun portraitFrom(source: Bitmap): Bitmap {
+        val top = source.height * 50 / 1200
+        val bottom = source.height * 900 / 1200
+        val h = bottom - top
+        val w = h * 2 / 3
+        return Bitmap.createBitmap(source, (source.width - w) / 2, top, w, h)
+    }
+
+    /** Impressão em pé com a arte do evento em pé: a moldura sai inteira e a foto cabe na janela. */
+    @Test
+    fun portraitPrintWithPortraitArt() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val art = System.getenv("FRAME_PORTRAIT")?.let(::File)?.takeIf { it.exists() }
+        assumeTrue(art != null)
+        val source = System.getenv("PHOTO")?.let { File(it).readBytes() }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        assumeTrue(source != null)
+        val frame = PrintFrame(androidx_context())
+        org.junit.Assert.assertEquals("em pé", frame.setArt(art!!.readBytes()))
+        val page = PrintLayout.compose(portraitFrom(source!!), frame.snapshot())
+        org.junit.Assert.assertEquals(PrintLayout.SHORT, page.width)
+        org.junit.Assert.assertEquals(PrintLayout.LONG, page.height)
+        val small = Bitmap.createScaledBitmap(page, 800, 1200, true)
+        File(dir, "cabine-9-impressao-em-pe.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        frame.clearArt()
     }
 
     /** Apagar: pergunta antes e, confirmado, a tela volta a esperar a próxima foto. */
