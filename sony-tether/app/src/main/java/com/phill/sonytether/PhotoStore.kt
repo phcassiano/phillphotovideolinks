@@ -26,11 +26,23 @@ import kotlin.math.min
 object PhotoStore {
     const val FOLDER = "Revela"
 
+    /**
+     * Pasta de destino: "Sessão" vira Pictures/Revela/Sessão; um caminho começando com "/" é a
+     * partir da memória interna ("/DCIM/revela/drive" → DCIM/revela/drive), para apps de
+     * sincronização que já vigiam uma pasta fora de Imagens.
+     */
+    fun relativePath(folder: String): String =
+        if (folder.startsWith("/")) folder.trim('/') else "${Environment.DIRECTORY_PICTURES}/$FOLDER/$folder"
+
     fun saveOriginal(context: Context, folder: String, name: String, data: ByteArray): Uri? =
-        save(context, name, mimeType(name), "$FOLDER/$folder/Originais") { it.write(data) }
+        save(context, name, mimeType(name), relativePath("$folder/Originais")) { it.write(data) }
 
     fun saveJpeg(context: Context, folder: String, name: String, bitmap: Bitmap, quality: Int = 93): Uri? =
-        save(context, name, "image/jpeg", "$FOLDER/$folder") { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
+        save(context, name, "image/jpeg", relativePath(folder)) { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
+
+    /** Grava um JPEG já pronto (bytes), sem decodificar de novo. */
+    fun saveJpegBytes(context: Context, folder: String, name: String, data: ByteArray): Uri? =
+        save(context, name, "image/jpeg", relativePath(folder)) { it.write(data) }
 
     /** Miniatura pelo sistema (rápida, sem ler o arquivo inteiro); se não der, decodifica a foto. */
     fun thumbnail(context: Context, uri: Uri, maxPx: Int): Bitmap? =
@@ -50,7 +62,7 @@ object PhotoStore {
     /** Apaga os arquivos do app em Imagens/Revela/<folder> (outros apps não deixam apagar os deles). Quantos saíram. */
     fun emptyFolder(context: Context, folder: String, subfolders: Boolean = false): Int {
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val path = "${Environment.DIRECTORY_PICTURES}/$FOLDER/$folder/"
+        val path = relativePath(folder) + "/"
         val uris = ArrayList<Uri>()
         val where = if (subfolders) "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" else "${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
         val arg = if (subfolders) path.replace("%", "\\%").replace("_", "\\_") + "%" else path
@@ -68,7 +80,7 @@ object PhotoStore {
      */
     fun makeFolder(folder: String): Boolean = runCatching {
         @Suppress("DEPRECATION")
-        java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "$FOLDER/$folder").let { it.isDirectory || it.mkdirs() }
+        java.io.File(Environment.getExternalStorageDirectory(), relativePath(folder)).let { it.isDirectory || it.mkdirs() }
     }.getOrDefault(false)
 
     /** O app ainda consegue abrir este arquivo? (Fotos de antes de reinstalar o app deixam de ser dele.) */
@@ -78,14 +90,15 @@ object PhotoStore {
     fun readBytes(context: Context, uri: Uri): ByteArray? =
         runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
 
-    private fun save(context: Context, name: String, mime: String, folder: String, write: (OutputStream) -> Unit): Uri? {
+    /** [path]: o caminho relativo completo (ex.: Pictures/Revela/Sessão), já resolvido por [relativePath]. */
+    private fun save(context: Context, name: String, mime: String, path: String, write: (OutputStream) -> Unit): Uri? {
         val resolver = context.contentResolver
         // RAW (.ARW) nem sempre é aceito como imagem; nesse caso vai para Downloads.
         val targets = buildList {
             if (mime.startsWith("image/")) {
-                add(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to "${Environment.DIRECTORY_PICTURES}/$folder")
+                add(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to path)
             }
-            add(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to "${Environment.DIRECTORY_DOWNLOADS}/$folder")
+            add(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) to "${Environment.DIRECTORY_DOWNLOADS}/${path.substringAfter('/')}")
         }
         for ((collection, path) in targets) {
             val values = ContentValues().apply {

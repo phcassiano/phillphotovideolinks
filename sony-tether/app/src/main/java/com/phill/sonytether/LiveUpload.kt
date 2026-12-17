@@ -14,12 +14,12 @@ enum class LiveTarget(val id: String, val title: String, val packageName: String
     FOTOP("fotop", "Fotop", "com.fotop.fotografos", "https://fotop.com/photographers", "app da Fotop"),
     BANLEK("banlek", "Banlek", null, "https://banlek.com", "app da Banlek"),
 
-    /** Google Drive pelo Autosync (Drive Sync, da MetaCtrl), que vigia a pasta e sobe para o Drive. */
-    DRIVE("drive", "Google Drive", "com.ttxapps.drivesync", "https://play.google.com/store/apps/details?id=com.ttxapps.drivesync", "Autosync");
+    /** Google Drive pelo DriveSync (Autosync, da MetaCtrl), que vigia a pasta e sobe para o Drive. */
+    DRIVE("drive", "Google Drive", "com.ttxapps.drivesync", "https://play.google.com/store/apps/details?id=com.ttxapps.drivesync", "DriveSync");
 
     /** Imagens/Revela/<pasta>: a mesma em todos os eventos, para configurar o app de envio uma vez só. */
-    val folder get() = if (this == DRIVE) "Google Drive" else "$title ao vivo"
-    val path get() = "Imagens › ${PhotoStore.FOLDER} › $folder"
+    val folder get() = if (this == DRIVE) DRIVE_FOLDER else "$title ao vivo"
+    val path get() = if (folder.startsWith("/")) folder.trim('/').replace("/", " › ") else "Imagens › ${PhotoStore.FOLDER} › $folder"
 
     /** No Drive, cada sessão ganha a sua subpasta (o Autosync leva as subpastas junto); nas outras, tudo na pasta. */
     fun folderFor(sessionFolder: String) = if (this == DRIVE) "$folder/$sessionFolder" else folder
@@ -44,6 +44,11 @@ enum class LiveTarget(val id: String, val title: String, val packageName: String
         Intent.ACTION_VIEW,
         Uri.parse(packageName?.let { "market://details?id=$it" } ?: "market://search?q=${title}%20fotografos"),
     )
+
+    companion object {
+        /** A pasta que o DriveSync (Autosync) vigia: DCIM/revela/drive na memória interna, ligada a /revela no Drive. */
+        const val DRIVE_FOLDER = "/DCIM/revela/drive"
+    }
 
     fun siteIntent(): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(site))
 }

@@ -205,6 +205,27 @@ class CabineScreenshotTest {
         org.junit.Assert.assertNull(current.get(activity))
     }
 
+    /** Cópia no Drive ligada: ao passar para a foto seguinte, a anterior (já salva) vai para a pasta do Drive. */
+    @Test
+    fun driveCopyFollowsTheSavedPhoto() {
+        androidx_context().getSharedPreferences("cabine", android.content.Context.MODE_PRIVATE).edit().putBoolean("driveCopy", true).apply()
+        val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF4F7AE0.toInt()) }
+        val data = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        val session = ShootSession("t", "Cabine", "t", 0)
+        activity.onShot(ShotTarget(session, 1, "Cabine_001.jpg"), data, null)
+        settle()
+        activity.onShot(ShotTarget(session, 2, "Cabine_002.jpg"), data, null)
+        settle()
+        val history = CabineActivity::class.java.getDeclaredField("history").apply { isAccessible = true }.get(activity) as List<*>
+        val first = history.first()!!
+        fun field(name: String) = first.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(first)
+        org.junit.Assert.assertNotNull("a primeira foto foi salva", field("saved"))
+        org.junit.Assert.assertEquals("e copiada para o Drive com o mesmo filtro", field("savedFilter"), field("driveKey"))
+        org.junit.Assert.assertNotNull("a cópia existe", field("drive"))
+    }
+
     /** Passar entre as fotos: setas, arrastar com o dedo, foto nova pula para o fim, apagar mostra a vizinha. */
     @Test
     fun browsePhotos() {

@@ -81,7 +81,7 @@ internal fun MainActivity.chooseEventMode() {
         "select" to "Seleção automática (separa tremidas, olhos fechados e repetidas)",
         "fotop" to "Upload na hora para a Fotop",
         "banlek" to "Upload na hora para a Banlek",
-        "drive" to "Cópia na hora no Google Drive (pelo Autosync)",
+        "drive" to "Cópia na hora no Google Drive (pelo DriveSync)",
         "gallery" to "Galeria do cliente no ar (QR Code e slideshow)",
     )
     val checks = items.map { (key, text) ->
@@ -245,12 +245,12 @@ internal fun MainActivity.liveSteps(target: LiveTarget): List<String> = when (ta
         "Se o Uploader não estiver disponível para Android, suba a pasta pelo site da Banlek no Chrome (Álbuns › enviar fotos).",
     )
     LiveTarget.DRIVE -> listOf(
-        "Instale o Autosync for Google Drive (também aparece como Drive Sync, da MetaCtrl) e entre com a sua conta Google.",
-        "No Autosync, crie um par de pastas (folder pair): pasta do tablet ${target.path}; pasta no Drive, por exemplo \"Revela\". Cada sessão entra como uma subpasta com o nome dela.",
-        "Método de sincronização: Somente enviar (Upload only). Não use \"enviar e apagar\" nem \"espelho\": assim esvaziar a pasta no tablet não apaga nada no Drive, e nenhuma foto sobe duas vezes.",
-        "Nos ajustes do Autosync, ligue o envio instantâneo (instant upload). Se for usar 4G no evento, permita sincronizar pelos dados móveis.",
-        "Ligue \"Enviar na hora\" aqui. Cada foto que chega da câmera vai para a pasta e o Autosync sobe sozinho.",
-        "A versão grátis do Autosync aceita um par de pastas e arquivos de até 10 MB: as fotos de 3000 px ficam bem abaixo disso. Em alta resolução, confira o tamanho ou use a versão paga.",
+        "Já configurado para o seu DriveSync: as fotos vão para ${target.path} (memória interna), a pasta ligada a /revela no Drive. Cada sessão entra como uma subpasta com o nome dela.",
+        "Se for montar em outro tablet: no DriveSync, Synced folders › par de pastas com [Internal storage]/DCIM/revela/drive e /revela no Drive.",
+        "Recomendado: método Upload only (só enviar). Em Two-way, apagar uma foto no tablet (ou esvaziar a pasta) também apaga no Drive.",
+        "Nos ajustes do DriveSync, ligue o envio instantâneo (instant upload). Se for usar 4G no evento, permita sincronizar pelos dados móveis.",
+        "Ligue \"Enviar na hora\" aqui. Cada foto que chega da câmera vai para a pasta e o DriveSync sobe sozinho.",
+        "A versão grátis do DriveSync aceita um par de pastas e arquivos de até 10 MB: as fotos de 3000 px ficam bem abaixo disso. Em alta resolução, confira o tamanho ou use a versão paga.",
     )
 }
 
@@ -270,7 +270,8 @@ internal fun MainActivity.confirmEmptyLive(target: LiveTarget) {
         .setTitle("Esvaziar a pasta ${target.path}?")
         .setMessage(
             "Faça isso só depois que o ${target.appName} terminar de subir as fotos deste evento. " +
-                "Saem só as cópias da pasta ${target.path}; as fotos da sessão e o que já está na ${target.title} ficam.",
+                "Saem só as cópias da pasta ${target.path}; as fotos da sessão ficam." +
+                (if (target == LiveTarget.DRIVE) " Atenção: com o DriveSync em Two-way, elas também somem do Drive. Use Upload only para manter no Drive." else " O que já está na ${target.title} fica."),
         )
         .setPositiveButton("Esvaziar") { _, _ ->
             val settings = live.getValue(target)

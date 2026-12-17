@@ -74,6 +74,10 @@ class CabineActivity : Activity(), CameraSession.Listener {
         /** Modo "todos os filtros": a versão salva de cada filtro. */
         val allSaved = HashMap<String, Uri>()
 
+        /** A cópia na pasta do Google Drive (uma por foto: trocar o filtro troca o arquivo) e de qual versão. */
+        var drive: Uri? = null
+        var driveKey: String? = null
+
         /** Outros arquivos desta foto: o RAW (no RAW+JPEG) e a página montada para imprimir. */
         val extras = ArrayList<Uri>()
 
@@ -125,6 +129,21 @@ class CabineActivity : Activity(), CameraSession.Listener {
         set(value) {
             prefs.edit().putBoolean("framedOnScreen", value).apply()
             current?.let { display(it, flash = false) }
+        }
+
+    /**
+     * Cópia no Google Drive: cada foto salva (com o filtro escolhido, e na moldura se ligado) também
+     * vai para DCIM/revela/drive/<sessão>, a pasta que o DriveSync sobe para o Drive.
+     */
+    private var driveCopy: Boolean
+        get() = prefs.getBoolean("driveCopy", false)
+        set(value) {
+            prefs.edit().putBoolean("driveCopy", value).apply()
+            if (value) {
+                PhotoStore.makeFolder(LiveTarget.DRIVE.folder)
+                // Ligou no meio do evento: as que já foram salvas também vão.
+                history.filter { !it.deleted }.forEach { shot -> shot.saved?.let { uri -> toDrive(shot, shot.savedFilter ?: "") { PhotoStore.readBytes(this, uri) } } }
+            }
         }
 
     /** Chave do arquivo salvo: o filtro e, com a moldura, o "+moldura" (são arquivos diferentes). */
@@ -511,7 +530,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
      */
     private fun leave(shot: Shot?) {
         shot ?: return
-        if (!allFilters && (shot.saved == null || shot.savedFilter != saveKey(shot.filter, framedMode))) save(shot, announce = false)
+        if ((!allFilters || driveCopy) && (shot.saved == null || shot.savedFilter != saveKey(shot.filter, framedMode))) save(shot, announce = false)
         shot.preview = null
         shot.thumbs.clear()
         shot.rendered.clear()
@@ -620,6 +639,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             // Já salva no modo dos 5 filtros: usa esse arquivo.
             shot.saved = uri
             shot.savedFilter = filter.id
+            toDrive(shot, filter.id) { PhotoStore.readBytes(this, uri) }
             if (announce) Toast.makeText(this, "Salva com ${filter.name} ✓", Toast.LENGTH_SHORT).show()
             then?.invoke(uri)
             return
@@ -631,8 +651,10 @@ class CabineActivity : Activity(), CameraSession.Listener {
             // Na moldura: a página 10×15 montada, a mesma que sai na impressão.
             val out = if (inFrame && filtered != null) PrintLayout.compose(filtered, frame).also { if (it !== filtered) filtered.recycle() } else filtered
             val name = "${shot.name.substringBeforeLast('.')}_${filter.id}${if (inFrame) "_moldura" else ""}.jpg"
-            val uri = out?.let { PhotoStore.saveJpeg(this, session.folder, name, it) }
+            // Um JPEG só, gravado na pasta da sessão e (se ligado) copiado para a do Drive.
+            val jpeg = out?.let { java.io.ByteArrayOutputStream().also { o -> it.compress(Bitmap.CompressFormat.JPEG, 93, o) }.toByteArray() }
             out?.recycle()
+            val uri = jpeg?.let { PhotoStore.saveJpegBytes(this, session.folder, name, it) }
             main.post {
                 if (shot.deleted) {
                     uri?.let { discard(listOf(it)) }
@@ -642,12 +664,34 @@ class CabineActivity : Activity(), CameraSession.Listener {
                     if (shot.saved == null) savedCount++
                     shot.saved = uri
                     shot.savedFilter = key
+                    toDrive(shot, key) { jpeg }
                     updateCounter()
                     if (announce) Toast.makeText(this, "Salva com ${filter.name} ✓", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, "Não consegui salvar a foto.", Toast.LENGTH_LONG).show()
                 }
                 then?.invoke(uri)
+            }
+        }
+    }
+
+    /** Copia o arquivo salvo para a pasta do Drive, trocando a cópia anterior desta foto (mesmo nome). */
+    private fun toDrive(shot: Shot, key: String, bytes: () -> ByteArray?) {
+        if (!driveCopy || shot.driveKey == key) return
+        shot.driveKey = key
+        val old = shot.drive
+        shot.drive = null
+        val folder = LiveTarget.DRIVE.folderFor(session.folder)
+        val name = "${shot.name.substringBeforeLast('.')}.jpg"
+        worker.execute {
+            old?.let { PhotoStore.delete(this, it) }
+            val copy = bytes()?.let { PhotoStore.saveJpegBytes(this, folder, name, it) }
+            main.post {
+                when {
+                    copy == null -> { shot.driveKey = null; DiagLog.add("cabine: cópia no Drive de ${shot.name} falhou") }
+                    shot.deleted || shot.driveKey != key -> discard(listOf(copy))
+                    else -> shot.drive = copy
+                }
             }
         }
     }
@@ -794,6 +838,17 @@ class CabineActivity : Activity(), CameraSession.Listener {
         if (::qrOverlay.isInitialized) qrOverlay.visibility = View.GONE
     }
 
+    private fun openAutosync() {
+        val target = LiveTarget.DRIVE
+        val intent = target.launchIntent(this)
+        if (intent != null) {
+            runCatching { startActivity(intent) }
+            return
+        }
+        Toast.makeText(this, "DriveSync não encontrado no tablet. Abrindo a loja.", Toast.LENGTH_LONG).show()
+        runCatching { startActivity(target.storeIntent()) }.onFailure { runCatching { startActivity(target.siteIntent()) } }
+    }
+
     /** Pergunta antes: a cabine fica com o convidado, e apagar não tem volta. */
     private fun confirmDelete() {
         val shot = current ?: return
@@ -809,7 +864,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         shot.deleted = true
         deletedNumber = shot.number
         if (shot.saved != null) savedCount = maxOf(0, savedCount - 1)
-        val files = (listOfNotNull(shot.original, shot.saved) + shot.allSaved.values + shot.extras).distinct()
+        val files = (listOfNotNull(shot.original, shot.saved, shot.drive) + shot.allSaved.values + shot.extras).distinct()
         val i = history.indexOf(shot)
         history.remove(shot)
         shot.preview = null
@@ -926,6 +981,20 @@ class CabineActivity : Activity(), CameraSession.Listener {
             ), ui.wrap(2))
             addView(wifiName)
             addView(wifiPassword)
+            addView(ui.cardTitle(R.drawable.ic_upload_file, "Google Drive").apply { setPadding(0, dp(20), 0, dp(6)) })
+            addView(android.widget.Switch(this@CabineActivity).apply {
+                text = "Cópia de cada foto no Google Drive"
+                isChecked = driveCopy
+                setTextColor(Palette.TEXT)
+                setOnCheckedChangeListener { _, on -> driveCopy = on }
+            })
+            addView(ui.text(
+                "Vai a foto com o filtro escolhido (e na moldura, se ligado) para ${LiveTarget.DRIVE.path} › ${session.folder}, a pasta que o DriveSync liga a /revela no Drive. " +
+                    "Recomendado no DriveSync: Upload only; em Two-way, apagar uma foto na Cabine também apaga no Drive. " +
+                    "Precisa de internet: com o roteador do tablet ligado, use o 4G do próprio tablet.",
+                12f, Palette.TEXT3,
+            ), ui.wrap(6))
+            addView(ui.row(R.drawable.ic_upload_file, "Abrir o DriveSync", onClick = close { openAutosync() }), ui.matchWidth(48, 8))
             addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(title)
             addView(android.widget.Switch(this@CabineActivity).apply {
