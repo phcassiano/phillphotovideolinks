@@ -94,65 +94,112 @@ internal fun MainActivity.openEditor() {
 
     val column = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
+        setPadding(dp(16), dp(12), dp(16), dp(16))
     }
-    column.addView(ui.text("Editar foto", 16f, Color.WHITE, bold = true))
-    column.addView(ui.text("Vai por cima do preset. Toque no número para zerar e segure a foto para ver o original.", 12f, Palette.TEXT2), ui.wrap(4))
-    column.addView(ui.row(R.drawable.ic_crop, "Recortar e girar") { openCrop() }, ui.matchWidth(48, 10))
-    for (s in PhotoEdit.SLIDERS) {
-        val value = ui.text(s.format(values[s.key] ?: 0), 13f, Color.WHITE).apply {
-            gravity = Gravity.END
-            setPadding(dp(12), dp(4), 0, dp(4))
-        }
+    // Cabeçalho como o do Lightroom: título à esquerda, "Pronto" à direita.
+    column.addView(LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(ui.text("Editar", 17f, Palette.TEXT, bold = true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(ui.text("Pronto", 14f, Palette.GOLD, bold = true).apply {
+            setPadding(dp(12), dp(8), dp(4), dp(8))
+            background = ui.ripple(null, 8)
+            setOnClickListener { closeEditor() }
+        })
+    })
+    column.addView(ui.text("Por cima do preset. Dois toques no ajuste zeram; segure a foto para ver o original.", 11.5f, Palette.TEXT3), ui.wrap(2))
+    column.addView(ui.row(R.drawable.ic_crop, "Recortar e girar") { openCrop() }, ui.matchWidth(44, 12))
+
+    // Painéis recolhíveis: Luz, Cor e Efeitos, cada um com os seus ajustes.
+    val groups = listOf(
+        "Luz" to listOf(PhotoEdit.EXPOSURE, "Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"),
+        "Cor" to listOf("IncrementalTemperature", "IncrementalTint", "Vibrance", "Saturation"),
+        "Efeitos" to listOf("Clarity2012", "Dehaze", "PostCropVignetteAmount"),
+    )
+    val byKey = PhotoEdit.SLIDERS.associateBy { it.key }
+    for ((title, keys) in groups) {
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val chevron = ui.icon(R.drawable.ic_chevron_right, Palette.TEXT2, 18).apply { rotation = 90f }
+        column.addView(View(this).apply { setBackgroundColor(Palette.STROKE) }, LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { topMargin = dp(14) })
         column.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(ui.text(s.label, 13f, Palette.TEXT2), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(value)
-        }, ui.wrap(8))
-        var ready = false
-        val bar = slider(s.min, s.max, values[s.key] ?: 0) { v ->
-            value.text = s.format(v)
-            if (ready && (values[s.key] ?: 0) != v) {
-                values[s.key] = v
-                changed()
+            setPadding(0, dp(12), 0, dp(4))
+            contentDescription = "Painel $title"
+            addView(ui.text(title, 14f, Palette.TEXT, bold = true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(chevron)
+            setOnClickListener {
+                val open = body.visibility != View.VISIBLE
+                body.visibility = if (open) View.VISIBLE else View.GONE
+                chevron.rotation = if (open) 90f else 0f
             }
+        })
+        column.addView(body)
+        for (key in keys) {
+            val s = byKey[key] ?: continue
+            val value = ui.text(s.format(values[s.key] ?: 0), 13f, Palette.TEXT).apply {
+                gravity = Gravity.END
+                setPadding(dp(12), 0, 0, 0)
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ui.text(s.label, 13f, Palette.TEXT2), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(value)
+            }
+            body.addView(row, ui.wrap(10))
+            var ready = false
+            val bar = slider(s.min, s.max, values[s.key] ?: 0) { v ->
+                value.text = s.format(v)
+                if (ready && (values[s.key] ?: 0) != v) {
+                    values[s.key] = v
+                    changed()
+                }
+            }
+            ready = true
+            // Zerar: dois toques no nome ou no número (como no Lightroom), ou um toque no número.
+            val reset = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: android.view.MotionEvent) = true
+                override fun onDoubleTap(e: android.view.MotionEvent): Boolean { bar.progress = -s.min; return true }
+            })
+            row.setOnTouchListener { _, e -> reset.onTouchEvent(e) }
+            value.setOnClickListener { bar.progress = -s.min }
+            body.addView(bar)
         }
-        ready = true
-        value.setOnClickListener { bar.progress = -s.min }
-        column.addView(bar)
     }
 
-    fun action(text: String, onClick: () -> Unit) = ui.text(text, 13f, Palette.GOLD, bold = true).apply {
+    fun action(text: String, onClick: () -> Unit) = ui.text(text, 13f, Palette.TEXT, bold = true).apply {
         gravity = Gravity.CENTER
-        setPadding(dp(4), dp(12), dp(4), dp(12))
-        background = ui.ripple(null, 8)
+        setPadding(dp(4), dp(11), dp(4), dp(11))
+        background = ui.ripple(ui.rounded(Palette.ROW, 8), 8)
         setOnClickListener { onClick() }
     }
+    column.addView(View(this).apply { setBackgroundColor(Palette.STROKE) }, LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { topMargin = dp(16) })
     column.addView(LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        addView(action("Zerar") { setEdit(photo, photo.edit.geometryOnly()) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        fun lp(first: Boolean = false) = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (!first) marginStart = dp(6) }
+        addView(action("Zerar") { setEdit(photo, photo.edit.geometryOnly()) }, lp(true))
         addView(action("Copiar") {
             copiedEdit = PhotoEdit(values).tonesOnly()
             Toast.makeText(this@openEditor, "Luz e cor copiadas (o recorte não vai junto). Abra outra foto e toque em Colar.", Toast.LENGTH_SHORT).show()
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }, lp())
         addView(action("Colar") {
             copiedEdit?.let { setEdit(photo, withTones(photo, it)) }
                 ?: Toast.makeText(this@openEditor, "Copie os ajustes de uma foto primeiro.", Toast.LENGTH_SHORT).show()
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        addView(action("Em todas") { editAll(PhotoEdit(values).tonesOnly()) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-    }, ui.wrap(8))
-    column.addView(ui.primary(null, "Pronto") { closeEditor() }, ui.matchWidth(48, 6))
+        }, lp())
+        addView(action("Em todas") { editAll(PhotoEdit(values).tonesOnly()) }, lp())
+    }, ui.wrap(12))
 
+    // Painel encostado na lateral, de cima a baixo, como o do Lightroom (não um cartão flutuante).
     val panel = ScrollView(this).apply {
-        background = ui.rounded(0xF01B1B21.toInt(), 16, 0x26FFFFFF)
+        setBackgroundColor(Palette.PANEL)
         isVerticalScrollBarEnabled = false
+        elevation = dp(8).toFloat()
         addView(column)
     }
-    val width = if (stage.width > 0) minOf(dp(320), stage.width * 9 / 10) else dp(320)
-    stage.addView(panel, FrameLayout.LayoutParams(width, MATCH_PARENT, Gravity.END).apply {
-        setMargins(0, dp(76), dp(12), dp(112))
-    })
+    val width = if (stage.width > 0) minOf(dp(330), stage.width * 9 / 10) else dp(330)
+    // Abaixo da barra de cima (nome da foto, estrelas), até o pé da tela.
+    stage.addView(panel, FrameLayout.LayoutParams(width, MATCH_PARENT, Gravity.END).apply { topMargin = dp(64) })
     editor = panel
 }
 

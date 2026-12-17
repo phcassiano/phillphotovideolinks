@@ -340,19 +340,26 @@ internal fun MainActivity.buildUi() {
         addView(licenseBanner, ui.wrap(8))
         addView(alertBanner, ui.wrap(8))
         // Abas: o que se faz em cada momento do ensaio.
+        // Como a barra de ferramentas do Lightroom: ícone com o nome embaixo e um traço na escolhida.
         addView(LinearLayout(this@buildUi).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = ui.rounded(0xFF101014.toInt(), 12, Palette.STROKE)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(Palette.STROKE))).apply {
+                setLayerInset(0, 0, dp(55), 0, 0)
+            }
+            val icons = listOf(R.drawable.ic_photo_camera, R.drawable.ic_tune, R.drawable.ic_share)
             for ((i, name) in listOf("Captura", "Visual", "Entregar").withIndex()) {
-                val tab = ui.text(name, 13f, Palette.TEXT2, bold = true).apply {
+                val tab = ui.text(name, 11.5f, Palette.TEXT3, bold = true).apply {
                     gravity = Gravity.CENTER
+                    contentDescription = name
+                    compoundDrawablePadding = dp(4)
+                    setPadding(0, dp(6), 0, dp(8))
+                    setCompoundDrawablesRelative(null, getDrawable(icons[i])!!.mutate().apply { setBounds(0, 0, dp(22), dp(22)) }, null, null)
                     setOnClickListener { selectTab(i) }
                 }
                 tabs += tab
                 addView(tab, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             }
-        }, ui.matchWidth(44, 14))
+        }, ui.matchWidth(56, 12))
     }
 
     fun page() = LinearLayout(this).apply {
@@ -508,8 +515,13 @@ internal fun MainActivity.selectTab(index: Int) {
     pages.forEachIndexed { k, page -> page.visibility = if (k == i) View.VISIBLE else View.GONE }
     tabs.forEachIndexed { k, tab ->
         val on = k == i
-        tab.setTextColor(if (on) 0xFF1A1307.toInt() else Palette.TEXT2)
-        tab.background = if (on) ui.rounded(Palette.GOLD, 9) else ui.ripple(null, 9)
+        val color = if (on) Palette.TEXT else Palette.TEXT3
+        tab.setTextColor(color)
+        tab.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(color)
+        // Traço dourado embaixo da aba escolhida (no Lightroom é azul).
+        tab.background = if (on) {
+            android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(Palette.GOLD))).apply { setLayerInset(0, dp(18), dp(54), dp(18), 0) }
+        } else ui.ripple(null, 8)
     }
     pageScroll.scrollTo(0, 0)
     prefs().edit().putInt(KEY_TAB, i).apply()

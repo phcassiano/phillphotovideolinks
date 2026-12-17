@@ -21,15 +21,19 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 /** Cores do app (as mesmas de res/values/colors.xml, usadas aqui no código). */
+/**
+ * Cores no estilo do Lightroom: cinzas neutros (grafite, sem tom azulado), painéis lisos e o
+ * dourado do Revela só como destaque, no lugar do azul do Lightroom.
+ */
 object Palette {
-    const val BACKGROUND = 0xFF0D0D10.toInt()
-    const val PANEL = 0xFF131317.toInt()
-    const val CARD = 0xFF1B1B21.toInt()
-    const val STROKE = 0xFF292931.toInt()
-    const val ROW = 0xFF23232B.toInt()
-    const val TEXT = 0xFFF2F2F5.toInt()
-    const val TEXT2 = 0xFFA1A1AD.toInt()
-    const val TEXT3 = 0xFF6E6E7A.toInt()
+    const val BACKGROUND = 0xFF141414.toInt()
+    const val PANEL = 0xFF1C1C1C.toInt()
+    const val CARD = 0xFF242424.toInt()
+    const val STROKE = 0xFF333333.toInt()
+    const val ROW = 0xFF2E2E2E.toInt()
+    const val TEXT = 0xFFE8E8E8.toInt()
+    const val TEXT2 = 0xFFA3A3A3.toInt()
+    const val TEXT3 = 0xFF6E6E6E.toInt()
     const val GOLD = 0xFFE9B45A.toInt()
     const val GOLD_DEEP = 0xFFC98A2E.toInt()
     const val GREEN = 0xFF4CD38A.toInt()
@@ -92,8 +96,8 @@ class Ui(private val context: Context) {
 
     fun card() = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(Palette.CARD, 16, Palette.STROKE)
-        setPadding(dp(16), dp(14), dp(16), dp(16))
+        background = rounded(Palette.CARD, 10)
+        setPadding(dp(14), dp(12), dp(14), dp(14))
     }
 
     /** Título do cartão: ícone dourado + nome em versalete. */
@@ -131,7 +135,7 @@ class Ui(private val context: Context) {
         base(text, iconRes, onClick).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setTextColor(color)
-            background = ripple(rounded(Palette.ROW, 12), 12)
+            background = ripple(rounded(Palette.ROW, 8), 8)
             compoundDrawableTintList = ColorStateList.valueOf(if (color == Palette.TEXT) Palette.TEXT2 else color)
             if (chevron) setEnd(this, R.drawable.ic_chevron_right)
         }
@@ -140,9 +144,8 @@ class Ui(private val context: Context) {
     fun primary(iconRes: Int?, text: String, onClick: () -> Unit) = base(text, iconRes, onClick).apply {
         gravity = Gravity.CENTER
         setTextColor(0xFF1A1307.toInt())
-        background = ripple(gradient(GradientDrawable.Orientation.TL_BR, Palette.GOLD, Palette.GOLD_DEEP, radiusDp = 12), 12, 0x40FFFFFF)
+        background = ripple(rounded(Palette.GOLD, 8), 8, 0x40FFFFFF)
         compoundDrawableTintList = ColorStateList.valueOf(0xFF1A1307.toInt())
-        elevation = dp(2).toFloat()
     }
 
     /** Bloco grande da grade: ícone em cima e o nome embaixo, fácil de acertar com o dedo no evento. */
@@ -164,12 +167,9 @@ class Ui(private val context: Context) {
         setCompoundDrawablesRelative(null, sized(iconRes, 26), null, null)
         val ink = if (primary) 0xFF1A1307.toInt() else Palette.TEXT
         setTextColor(ink)
-        compoundDrawableTintList = ColorStateList.valueOf(if (primary) ink else Palette.GOLD)
-        background = if (primary) {
-            ripple(gradient(GradientDrawable.Orientation.TL_BR, Palette.GOLD, Palette.GOLD_DEEP, radiusDp = 14), 14, 0x40FFFFFF)
-        } else {
-            ripple(rounded(Palette.ROW, 14), 14)
-        }
+        // Como no Lightroom: ícones claros e neutros; o dourado fica para a ação principal.
+        compoundDrawableTintList = ColorStateList.valueOf(if (primary) ink else Palette.TEXT)
+        background = if (primary) ripple(rounded(Palette.GOLD, 8), 8, 0x40FFFFFF) else ripple(rounded(Palette.ROW, 8), 8)
         setOnClickListener { onClick() }
     }
 
@@ -198,21 +198,20 @@ class Ui(private val context: Context) {
 
     private fun sized(res: Int, sizeDp: Int) = context.getDrawable(res)!!.mutate().apply { setBounds(0, 0, dp(sizeDp), dp(sizeDp)) }
 
-    /** Controle deslizante dourado, com trilho fino. */
+    /** Controle deslizante como o do Lightroom: trilho fino cinza e bolinha branca pequena. */
     fun styleSlider(bar: SeekBar) {
-        val track = rounded(0x33FFFFFF, 2)
-        val fill = ClipDrawable(rounded(Palette.GOLD, 2), Gravity.START, ClipDrawable.HORIZONTAL)
+        val track = rounded(0x40FFFFFF, 1)
+        val fill = ClipDrawable(rounded(0x00000000, 1), Gravity.START, ClipDrawable.HORIZONTAL)
         bar.progressDrawable = LayerDrawable(arrayOf(track, fill)).apply {
             setId(0, android.R.id.background)
             setId(1, android.R.id.progress)
         }
-        bar.minHeight = dp(4)
-        bar.maxHeight = dp(4)
+        bar.minHeight = dp(2)
+        bar.maxHeight = dp(2)
         bar.thumb = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Palette.GOLD)
-            setStroke(dp(3), Palette.CARD)
-            setSize(dp(22), dp(22))
+            setColor(Color.WHITE)
+            setSize(dp(16), dp(16))
         }
         bar.splitTrack = false
         bar.background = null

@@ -96,6 +96,16 @@ class ScreenshotTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         save(root, "2-com-foto")
 
+        // Editor no estilo do Lightroom: painel na lateral com Luz, Cor e Efeitos.
+        activity.openEditor()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, root.width, root.height)
+        org.junit.Assert.assertTrue(ArrayList<View>().also { root.findViewsWithText(it, "Painel Cor", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.isNotEmpty())
+        save(root, "16-editar")
+        activity.closeEditor()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
         val viewer = activity.javaClass.getDeclaredField("viewer").apply { isAccessible = true }.get(activity) as ZoomImageView
         fun relayout() {
             shadowOf(android.os.Looper.getMainLooper()).idle()
