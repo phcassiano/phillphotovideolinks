@@ -136,7 +136,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
      * vai para DCIM/revela/drive/<sessão>, a pasta que o DriveSync sobe para o Drive.
      */
     private var driveCopy: Boolean
-        get() = prefs.getBoolean("driveCopy", false)
+        get() = prefs.getBoolean("driveCopy", driveSyncInstalled)
         set(value) {
             prefs.edit().putBoolean("driveCopy", value).apply()
             if (value) {
@@ -145,6 +145,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 history.filter { !it.deleted }.forEach { shot -> shot.saved?.let { uri -> toDrive(shot, shot.savedFilter ?: "") { PhotoStore.readBytes(this, uri) } } }
             }
         }
+
+    /** Com o DriveSync no tablet, a cópia no Drive já começa ligada. */
+    private val driveSyncInstalled by lazy { LiveTarget.DRIVE.packageName?.let { packageManager.getLaunchIntentForPackage(it) } != null }
 
     /** Chave do arquivo salvo: o filtro e, com a moldura, o "+moldura" (são arquivos diferentes). */
     private fun saveKey(filter: CabineFilters.Filter, framed: Boolean) = if (framed) "${filter.id}+moldura" else filter.id
@@ -1252,6 +1255,8 @@ class CabineActivity : Activity(), CameraSession.Listener {
             if (current === last) current = null
         }
         showShot(shot)
+        // Toda foto que chega já vai para o Drive (com o filtro da tela); trocar o filtro troca a cópia.
+        if (driveCopy) save(shot, announce = false)
     }
 
     override fun onDisconnected(session: CameraSession, reason: String?) {

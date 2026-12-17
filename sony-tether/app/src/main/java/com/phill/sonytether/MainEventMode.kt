@@ -81,7 +81,6 @@ internal fun MainActivity.chooseEventMode() {
         "select" to "Seleção automática (separa tremidas, olhos fechados e repetidas)",
         "fotop" to "Upload na hora para a Fotop",
         "banlek" to "Upload na hora para a Banlek",
-        "drive" to "Cópia na hora no Google Drive (pelo DriveSync)",
         "gallery" to "Galeria do cliente no ar (QR Code e slideshow)",
     )
     val checks = items.map { (key, text) ->
@@ -118,7 +117,8 @@ internal fun MainActivity.switchEventMode(on: Boolean) {
     eventMode = on
     if (on) {
         if (eventWants("select")) autoSelect = true
-        for (target in LiveTarget.values()) {
+        // O Drive fica de fora: é a cópia de segurança, ligada ou não pelos ajustes dele, com ou sem evento.
+        for (target in LiveTarget.values().filter { it != LiveTarget.DRIVE }) {
             val settings = live.getValue(target)
             settings.auto = eventWants(target.id)
             if (settings.auto) shoot.photos.filter { settings.wants(it) }.takeIf { it.isNotEmpty() }?.let { exportLive(target, it, announce = false) }
@@ -126,7 +126,7 @@ internal fun MainActivity.switchEventMode(on: Boolean) {
         if (eventWants("gallery")) startServer()
         setStatus("Modo evento ligado.")
     } else {
-        LiveTarget.values().forEach { live.getValue(it).auto = false }
+        LiveTarget.values().filter { it != LiveTarget.DRIVE }.forEach { live.getValue(it).auto = false }
         server?.stop()
         server = null
         updateQrButton()

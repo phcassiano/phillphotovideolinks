@@ -57,13 +57,19 @@ enum class LiveTarget(val id: String, val title: String, val packageName: String
 class LiveCopy(val uri: Uri, val with: String, val round: Int)
 
 /** Ajustes de cada plataforma. Ficam no aparelho; os da Fotop mantêm as chaves antigas. */
-class LiveSettings(context: Context, val target: LiveTarget) {
+class LiveSettings(private val context: Context, val target: LiveTarget) {
     private val prefs = context.getSharedPreferences("sony-tether", Context.MODE_PRIVATE)
     private val key = target.id
 
-    /** Cada foto nova (ou marcada) entra sozinha na pasta. */
+    /** O app de envio está no tablet? (No Drive, com o DriveSync instalado, já começa ligado.) */
+    private val appInstalled by lazy { target.packageName?.let { context.packageManager.getLaunchIntentForPackage(it) } != null }
+
+    /**
+     * Cada foto nova (ou marcada) entra sozinha na pasta. O Drive começa ligado quando o DriveSync
+     * está instalado: tudo o que a câmera fizer com o Revela conectado vai para o Drive.
+     */
     var auto: Boolean
-        get() = prefs.getBoolean("$key.auto", false)
+        get() = prefs.getBoolean("$key.auto", target == LiveTarget.DRIVE && appInstalled)
         set(value) = prefs.edit().putBoolean("$key.auto", value).apply()
 
     /** 0 = todas (menos escondidas), 1 = favoritas ♥, 2 = 3 estrelas ou mais. */
@@ -73,7 +79,7 @@ class LiveSettings(context: Context, val target: LiveTarget) {
 
     /** Não manda as que a seleção automática separou (tremidas, olhos fechados, repetidas). */
     var skipRejected: Boolean
-        get() = prefs.getBoolean("$key.skipRejected", true)
+        get() = prefs.getBoolean("$key.skipRejected", target != LiveTarget.DRIVE)
         set(value) = prefs.edit().putBoolean("$key.skipRejected", value).apply()
 
     /** Só no Drive: alta resolução (até 4096 px) em vez dos 3000 px das plataformas. */
