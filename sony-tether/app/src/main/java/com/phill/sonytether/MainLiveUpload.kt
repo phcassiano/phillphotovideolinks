@@ -221,6 +221,7 @@ internal fun MainActivity.exportLive(target: LiveTarget, list: List<SessionPhoto
 internal fun MainActivity.chooseShow() {
     val on = server?.running == true
     val options = listOf(
+        "Esta foto com QR para baixar (tela cheia)" to { showPhotoWithQr() },
         "Passar sozinho no tablet (exibição em tela cheia)" to { choosePresentation() },
         "O cliente navega no tablet (modo cliente)" to { switchClientMode(true) },
         "No celular do cliente (QR Code da galeria)${if (on) " · no ar" else ""}" to { showQr() },

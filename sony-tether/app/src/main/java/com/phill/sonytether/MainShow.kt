@@ -356,3 +356,47 @@ internal fun MainActivity.chooseFrame() {
 internal fun MainActivity.updateFrameButton() {
     frameButton.text = tileText("Guia na tela", Frames.ALL[frameIndex].name)
 }
+
+/** Links por foto já publicados nesta sessão do app (um arquivo → um código). */
+private val photoLinks = HashMap<Uri, String>()
+
+/**
+ * Esta foto em tela cheia com o QR Code para a pessoa baixar no celular, com o nome do evento e
+ * a sua marca (como as telas das plataformas de venda de foto).
+ */
+internal fun MainActivity.showPhotoWithQr() {
+    if (!requireLicense()) return
+    val photo = current ?: run {
+        Toast.makeText(this, "Abra uma foto primeiro.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val shown = currentShown ?: return
+    val server = startServer() ?: return
+    val look = look
+    val s = shoot
+    setStatus("Preparando a foto para baixar…")
+    processor.execute {
+        val uri = prepare(photo, look, s)
+        main.post {
+            setStatus("")
+            if (uri == null) {
+                Toast.makeText(this, "Não consegui preparar ${photo.name}.", Toast.LENGTH_LONG).show()
+                return@post
+            }
+            val id = photoLinks.getOrPut(uri) { server.publish(photo.name.substringBeforeLast('.') + ".jpg") { PhotoStore.readBytes(this, uri) } }
+            val url = server.linkUrl(id) ?: return@post
+            val logo = if (brandSettings.useLogo) watermark.logoPng()?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } else null
+            val content = PhotoQrScreen.Content(
+                photo = shown,
+                url = url,
+                event = printFrame.title.ifBlank { s.name },
+                byline = brandSettings.studio.ifBlank { brandSettings.instagram.takeIf { it.isNotBlank() }?.let { "@" + it.removePrefix("@") } ?: "" },
+                logo = logo,
+            )
+            val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            dialog.setContentView(PhotoQrScreen.build(this, content) { dialog.dismiss() })
+            dialog.show()
+            DiagLog.add("foto com QR: ${photo.name} em $url")
+        }
+    }
+}
