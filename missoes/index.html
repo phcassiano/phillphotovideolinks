@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#3a1450">
+<meta name="description" content="Missões da vida real espalhadas pelo mapa de Brasília.">
+<title>Missões Brasília</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Missões">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+:root{
+  --roxo:#3a1450; --roxo2:#5b1f73; --rosa:#ff4fa3; --laranja:#ff9a3c; --ciano:#31e1d6;
+  --verde:#5ee27a; --dinheiro:#7dff8a; --texto:#fff6fb; --suave:#e9c9ee; --vidro:rgba(48,14,66,.86);
+  --perigo:#ff5a6e; --sombra:0 10px 30px rgba(20,0,40,.45);
+  --top:env(safe-area-inset-top,0px); --bottom:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0f3f4a;color:var(--texto);font-family:Inter,system-ui,sans-serif;overflow:hidden}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+input,textarea,select{font:inherit;color:var(--texto)}
+.titulo{font-family:"Bebas Neue",Impact,sans-serif;letter-spacing:.04em;font-weight:400}
+
+/* ---------- Mapa ---------- */
+#map{position:fixed;inset:0;z-index:1;background:#2b8fa5}
+/* Tinta "pôr do sol na água": azul-turquesa no mar, verde na terra */
+.leaflet-tile-pane{filter:hue-rotate(-12deg) saturate(1.45) brightness(.98) contrast(1.04)}
+.leaflet-control-attribution{font-size:10px;background:rgba(40,10,55,.65)!important;color:#f0d8f5!important}
+.leaflet-control-attribution a{color:#ffc4e4!important}
+.leaflet-control-zoom{display:none}
+
+/* Pinos das missões */
+.pin-wrap{background:none;border:0}
+.pin{position:relative;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;
+  background:var(--c,#ff4fa3);border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.45),0 0 0 2px rgba(0,0,0,.25);transform:rotate(-4deg);transition:transform .15s}
+.pin::after{content:"";position:absolute;bottom:-9px;left:50%;margin-left:-7px;border:7px solid transparent;border-top-color:#fff;border-bottom:0}
+.pin span{transform:rotate(4deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
+.pin.done{filter:grayscale(.9) brightness(.85);opacity:.75}
+.pin.done::before{content:"✓";position:absolute;top:-8px;right:-8px;width:20px;height:20px;border-radius:50%;background:var(--verde);color:#063;font:800 13px/20px Inter;text-align:center;border:2px solid #fff}
+.pin.locked{background:#2a2140!important}
+.pin.urgente{animation:pulso 1.4s infinite}
+.pin.sel{transform:scale(1.25) rotate(-4deg)}
+@keyframes pulso{0%{box-shadow:0 0 0 0 rgba(255,79,163,.9),0 4px 12px rgba(0,0,0,.45)}70%{box-shadow:0 0 0 16px rgba(255,79,163,0),0 4px 12px rgba(0,0,0,.45)}100%{box-shadow:0 0 0 0 rgba(255,79,163,0),0 4px 12px rgba(0,0,0,.45)}}
+.eu{width:20px;height:20px;border-radius:50%;background:#2f8bff;border:3px solid #fff;box-shadow:0 0 0 6px rgba(47,139,255,.3)}
+.alvo{width:26px;height:26px;border-radius:50%;border:4px solid var(--rosa);background:rgba(255,79,163,.25);box-shadow:0 0 0 3px #fff}
+
+/* ---------- HUD superior ---------- */
+#hud{position:fixed;z-index:500;top:calc(var(--top) + 10px);left:10px;right:10px;display:flex;gap:8px;align-items:flex-start;pointer-events:none}
+#hud > *{pointer-events:auto}
+.placa{flex:1;min-width:0;background:linear-gradient(135deg,rgba(91,31,115,.94),rgba(58,20,80,.94));border-radius:16px;padding:10px 14px;box-shadow:var(--sombra);border:1px solid rgba(255,255,255,.12)}
+.placa .nome{font-size:24px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:linear-gradient(90deg,#ffd1e8,#ff9a3c);-webkit-background-clip:text;background-clip:text;color:transparent}
+.placa .linha{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12px;color:var(--suave)}
+.barra{flex:1;height:6px;border-radius:9px;background:rgba(255,255,255,.15);overflow:hidden}
+.barra i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--rosa),var(--laranja));transition:width .5s}
+.cash{font-family:"Bebas Neue";font-size:30px;line-height:1;color:var(--dinheiro);text-shadow:0 2px 0 #0b4a1e,0 0 14px rgba(125,255,138,.35);background:rgba(20,40,20,.55);padding:8px 12px 5px;border-radius:14px;box-shadow:var(--sombra)}
+.redondo{width:46px;height:46px;border-radius:14px;background:var(--vidro);display:grid;place-items:center;font-size:20px;box-shadow:var(--sombra);border:1px solid rgba(255,255,255,.12)}
+#sync{position:fixed;z-index:500;top:calc(var(--top) + 86px);left:16px;font-size:11px;color:#fff;background:rgba(0,0,0,.35);padding:3px 8px;border-radius:9px}
+#sync.erro{background:rgba(180,20,40,.8)}
+
+/* Botões laterais */
+#lado{position:fixed;z-index:500;right:10px;top:calc(var(--top) + 120px);display:flex;flex-direction:column;gap:8px}
+
+/* ---------- Lista (gaveta) ---------- */
+#gaveta{position:fixed;z-index:600;left:0;right:0;bottom:0;max-height:62vh;display:flex;flex-direction:column;background:var(--vidro);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-radius:22px 22px 0 0;box-shadow:0 -10px 30px rgba(20,0,40,.45);padding-bottom:var(--bottom);transform:translateY(calc(100% - 92px - var(--bottom)));transition:transform .3s ease;border-top:1px solid rgba(255,255,255,.14)}
+#gaveta.aberta{transform:none}
+.alca{padding:10px 16px 8px;cursor:pointer}
+.alca::before{content:"";display:block;width:44px;height:5px;border-radius:5px;background:rgba(255,255,255,.35);margin:0 auto 8px}
+.alca .t{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.alca h2{margin:0;font-size:26px;line-height:1}
+.abas{display:flex;gap:6px;padding:0 14px 10px}
+.aba{padding:7px 12px;border-radius:99px;background:rgba(255,255,255,.08);font-size:13px;font-weight:600;color:var(--suave)}
+.aba.on{background:var(--rosa);color:#fff}
+#lista{overflow:auto;padding:0 12px 16px;flex:1}
+.item{display:flex;gap:12px;align-items:center;padding:10px;border-radius:14px;background:rgba(255,255,255,.06);margin-bottom:8px;width:100%;text-align:left}
+.item:active{background:rgba(255,255,255,.12)}
+.item .ic{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;font-size:21px;flex:none;border:2px solid rgba(255,255,255,.8)}
+.item .tx{flex:1;min-width:0}
+.item b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item small{display:block;color:var(--suave);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .pts{font-family:"Bebas Neue";font-size:20px;color:var(--dinheiro)}
+.item.ok{opacity:.55}
+.item.ok b{text-decoration:line-through}
+.vazio{text-align:center;color:var(--suave);padding:22px 10px;font-size:14px}
+.fab{position:fixed;z-index:550;right:16px;bottom:calc(var(--bottom) + 104px);height:56px;padding:0 20px 0 16px;border-radius:18px;font-weight:800;font-size:15px;display:flex;align-items:center;gap:8px;
+  background:linear-gradient(135deg,var(--rosa),var(--laranja));box-shadow:0 8px 24px rgba(255,79,163,.5)}
+.fab span{font-size:26px;line-height:1}
+
+/* ---------- Janelas ---------- */
+.fundo{position:fixed;inset:0;z-index:900;background:rgba(15,0,25,.55);display:flex;align-items:flex-end;justify-content:center}
+.janela{width:100%;max-width:520px;max-height:92vh;overflow:auto;background:linear-gradient(180deg,#4c1a63,#2e0f40);border-radius:24px 24px 0 0;padding:18px 18px calc(18px + var(--bottom));box-shadow:var(--sombra);animation:sobe .25s ease;border-top:1px solid rgba(255,255,255,.15)}
+@media(min-width:700px){.fundo{align-items:center}.janela{border-radius:24px}}
+@keyframes sobe{from{transform:translateY(40px);opacity:0}}
+.janela h3{margin:0 0 4px;font-size:30px;line-height:1.05}
+.fechar{float:right;width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.1);font-size:18px}
+.cab{display:flex;gap:14px;align-items:center;margin-bottom:12px}
+.cab .ic{width:58px;height:58px;border-radius:16px;display:grid;place-items:center;font-size:30px;border:3px solid #fff;flex:none}
+.etq{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--laranja)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{font-size:12px;font-weight:700;padding:5px 10px;border-radius:99px;background:rgba(255,255,255,.1)}
+.chip.din{background:rgba(125,255,138,.15);color:var(--dinheiro)}
+.chip.atr{background:rgba(255,90,110,.2);color:#ffb3bd}
+.desc{white-space:pre-wrap;line-height:1.5;font-size:15px;background:rgba(0,0,0,.18);border-radius:14px;padding:12px 14px;margin:8px 0}
+.end{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--suave);margin:10px 0}
+.botoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.bt{padding:13px 12px;border-radius:14px;background:rgba(255,255,255,.1);font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;color:var(--texto)}
+.bt.pri{background:linear-gradient(135deg,var(--rosa),var(--laranja));color:#fff}
+.bt.ok{background:linear-gradient(135deg,#2bbf5b,#5ee27a);color:#043}
+.bt.cheio{grid-column:1/-1}
+.bt.perigo{color:#ffb3bd}
+.bt:disabled{opacity:.5}
+label.c{display:block;font-size:12px;font-weight:700;color:var(--suave);margin:12px 0 5px;text-transform:uppercase;letter-spacing:.06em}
+.campo{width:100%;padding:12px 13px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.25);outline:none;font-size:16px}
+.campo:focus{border-color:var(--rosa)}
+textarea.campo{min-height:90px;resize:vertical}
+.dupla{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px}
+.cat{padding:8px 2px;border-radius:12px;background:rgba(255,255,255,.07);font-size:11px;display:flex;flex-direction:column;align-items:center;gap:3px;border:2px solid transparent}
+.cat span{font-size:22px}
+.cat.on{border-color:var(--c);background:rgba(255,255,255,.16)}
+.resultados{margin-top:6px}
+.res{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.07);margin-top:5px;font-size:13px}
+.local-ok{margin-top:8px;font-size:13px;color:var(--dinheiro)}
+.aviso{font-size:12px;color:var(--suave);margin-top:6px;line-height:1.4}
+.codigo{font-family:"Bebas Neue";font-size:44px;letter-spacing:.18em;text-align:center;background:rgba(0,0,0,.25);border-radius:14px;padding:10px 0 4px;color:var(--ciano)}
+hr.s{border:0;border-top:1px solid rgba(255,255,255,.12);margin:16px 0}
+
+/* Escolher no mapa */
+#escolha{position:fixed;z-index:950;top:calc(var(--top) + 12px);left:12px;right:12px;background:var(--vidro);border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:10px;box-shadow:var(--sombra)}
+#escolha p{margin:0;flex:1;font-size:14px}
+
+/* Início */
+#inicio{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:radial-gradient(120% 80% at 50% 0%,#ff9a3c 0%,#ff4fa3 30%,#5b1f73 62%,#1b0a2a 100%)}
+#inicio .caixa{width:100%;max-width:400px;text-align:center}
+#inicio h1{font-size:64px;line-height:.9;margin:0;text-shadow:0 4px 0 rgba(0,0,0,.25)}
+#inicio h1 small{display:block;font-size:26px;letter-spacing:.3em;color:#ffe3f1}
+#inicio p.sub{color:#ffe3f1;margin:14px 0 28px;line-height:1.45}
+#inicio .bt{width:100%;margin-top:10px;padding:16px}
+#inicio .bt.sec{background:rgba(0,0,0,.25)}
+#inicio .campo{text-align:center;letter-spacing:.2em;text-transform:uppercase;font-weight:800;margin-top:10px}
+#inicio .link{margin-top:18px;font-size:13px;color:#ffe3f1;text-decoration:underline}
+
+/* Aviso rápido e banner de missão cumprida */
+#toast{position:fixed;z-index:3000;left:50%;top:calc(var(--top) + 96px);transform:translateX(-50%);background:#1b0a2a;border:1px solid rgba(255,255,255,.2);padding:11px 16px;border-radius:14px;font-size:14px;font-weight:600;box-shadow:var(--sombra);max-width:90vw;transition:opacity .3s}
+#cumprida{position:fixed;inset:0;z-index:2500;display:grid;place-items:center;pointer-events:none;background:radial-gradient(circle,rgba(0,0,0,.55),rgba(0,0,0,0) 70%)}
+#cumprida div{text-align:center;animation:carimbo .5s cubic-bezier(.2,1.6,.4,1)}
+#cumprida b{display:block;font-family:"Bebas Neue";font-size:min(17vw,96px);line-height:.9;color:#ffd24a;text-shadow:0 4px 0 #8a4b00,0 0 30px rgba(255,210,74,.6)}
+#cumprida span{display:block;font-family:"Bebas Neue";font-size:44px;color:var(--dinheiro);text-shadow:0 3px 0 #0b4a1e;margin-top:6px}
+@keyframes carimbo{from{transform:scale(2.4);opacity:0}}
+.rota-info{position:fixed;z-index:550;left:12px;right:12px;bottom:calc(var(--bottom) + 104px);background:var(--vidro);border-radius:14px;padding:9px 12px;font-size:13px;box-shadow:var(--sombra);display:flex;gap:10px;align-items:center}
+.rota-info b{font-family:"Bebas Neue";font-size:24px;color:var(--ciano);font-weight:400;white-space:nowrap}
+.rota-info span{flex:1;min-width:0;line-height:1.3}
+.rota-info .bt{white-space:nowrap;flex:none}
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="hud" hidden>
+  <div class="placa">
+    <div class="nome titulo" id="nomeJogo">Missões Brasília</div>
+    <div class="linha"><span id="progTxt">0/0</span><div class="barra"><i id="progBar"></i></div></div>
+  </div>
+  <div class="cash" id="cash" title="Pontos conquistados">$0</div>
+</div>
+<div id="sync" hidden></div>
+<div id="lado" hidden>
+  <button class="redondo" id="btLocal" title="Minha localização">📍</button>
+  <button class="redondo" id="btTudo" title="Ver todas as missões">🗺️</button>
+  <button class="redondo" id="btAjustes" title="Ajustes">⚙️</button>
+</div>
+
+<div id="rotaInfo" class="rota-info" hidden></div>
+
+<section id="gaveta" hidden>
+  <div class="alca" id="alca">
+    <div class="t"><h2 class="titulo" id="gavTitulo">Missões</h2><small id="gavSub" style="color:var(--suave)"></small></div>
+  </div>
+  <div class="abas">
+    <button class="aba on" data-f="ativas">Ativas</button>
+    <button class="aba" data-f="feitas">Concluídas</button>
+    <button class="aba" data-f="todas">Todas</button>
+  </div>
+  <div id="lista"></div>
+</section>
+
+<button class="fab" id="fab" hidden><span>+</span> Nova missão</button>
+
+<div id="escolha" hidden><p>👆 Toque no mapa onde a missão acontece</p><button class="bt" id="escolhaCancelar">Cancelar</button></div>
+
+<!-- Tela inicial -->
+<div id="inicio" hidden>
+  <div class="caixa">
+    <h1 class="titulo"><small>MISSÕES</small>BRASÍLIA</h1>
+    <p class="sub">Tarefas da vida real viram missões no mapa da cidade. Quem cria monta as missões; quem joga sai pela cidade completando.</p>
+    <button class="bt pri" id="btCriar">🎮 Vou criar as missões</button>
+    <button class="bt sec" id="btTenho">🔑 Recebi um código</button>
+    <div id="entrarBox" hidden>
+      <input class="campo" id="codigoIn" maxlength="9" placeholder="CÓDIGO" autocomplete="off" autocapitalize="characters">
+      <button class="bt pri" id="btEntrar">Entrar no jogo</button>
+    </div>
+    <p id="inicioErro" style="color:#fff;background:rgba(150,0,30,.5);border-radius:10px;padding:8px" hidden></p>
+    <button class="link" id="btSoAqui">Testar sem internet (só neste aparelho)</button>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+<div id="cumprida" hidden><div><b>MISSÃO CUMPRIDA</b><span id="cumpridaPts"></span></div></div>
+
+<div class="fundo" id="fundo" hidden><div class="janela" id="janela"></div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+"use strict";
+// ================== Configuração ==================
+const CENTRO = [-15.7939, -47.8828];               // Esplanada / Plano Piloto
+const DF_VIEWBOX = "-48.30,-15.45,-47.30,-16.06";  // caixa do DF para priorizar as buscas
+const POLL_MS = 5000;
+const CATS = {
+  encomenda:{n:"Encomenda",e:"📦",c:"#ff9a3c"}, compras:{n:"Compras",e:"🛍️",c:"#ff4fa3"}, mercado:{n:"Mercado",e:"🛒",c:"#4fc3f7"},
+  comida:{n:"Comida",e:"🍔",c:"#ffb300"}, farmacia:{n:"Farmácia",e:"💊",c:"#26c6a0"}, posto:{n:"Carro",e:"⛽",c:"#ef5350"},
+  banco:{n:"Banco",e:"💰",c:"#43a047"}, presente:{n:"Presente",e:"🎁",c:"#ab47bc"}, romance:{n:"Romance",e:"❤️",c:"#e91e63"},
+  casa:{n:"Casa",e:"🏠",c:"#8d6e63"}, trabalho:{n:"Trabalho",e:"💼",c:"#5c6bc0"}, saude:{n:"Saúde",e:"🩺",c:"#00acc1"},
+  lazer:{n:"Lazer",e:"🎉",c:"#7e57c2"}, outro:{n:"Outro",e:"⭐",c:"#f06292"}
+};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = (n) => "$" + Number(n || 0).toLocaleString("pt-BR");
+const hoje = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const fmtDia = (s) => { if (!s) return ""; const [y,m,d] = s.split("-").map(Number); return new Date(y, m-1, d).toLocaleDateString("pt-BR", {weekday:"short", day:"2-digit", month:"2-digit"}); };
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { localStorage.setItem(k, JSON.stringify(v)); }, del(k) { localStorage.removeItem(k); } };
+
+// ================== Estado ==================
+let sess = store.get("ms_sess", null);   // {id, key, role, local}
+let jogo = { v: 0, name: "", code: "", missions: [] };
+let filtro = "ativas", selId = null, eu = null, euMarker = null, rotaLayer = null, pollT = null, escolhendo = null;
+const markers = new Map();
+
+// ================== Servidor (ou modo local) ==================
+async function api(op, body = {}) {
+  if (sess && sess.local) return localApi(op, body);
+  const r = await fetch("api/jogo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, ...(sess ? { id: sess.id, key: sess.key } : {}), ...body }) });
+  let j = {}; try { j = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(j.error || "Sem conexão com o servidor."); e.status = r.status; throw e; }
+  return j;
+}
+function localApi(op, b) {
+  const db = store.get("ms_localdb", { v: 1, name: "Missões Brasília", missions: [] });
+  const save = () => { db.v++; store.set("ms_localdb", db); return { ok: true, v: db.v }; };
+  if (op === "get") return b.v === db.v ? { same: true, role: "mestre" } : { role: "mestre", ...db, code: "LOCAL" };
+  if (op === "save") {
+    const m = { ...b.mission }; const i = db.missions.findIndex((x) => x.id === m.id);
+    if (i >= 0) m.done = db.missions[i].done, m.doneAt = db.missions[i].doneAt, db.missions[i] = { ...m, updatedAt: Date.now() };
+    else db.missions.push({ ...m, id: m.id || Math.random().toString(36).slice(2, 12), createdAt: Date.now(), done: false });
+    return save();
+  }
+  if (op === "delete") { db.missions = db.missions.filter((x) => x.id !== b.mid); return save(); }
+  if (op === "done") { const m = db.missions.find((x) => x.id === b.mid); if (m) { m.done = !!b.done; m.doneAt = m.done ? Date.now() : null; if (b.note != null) m.note = b.note; } return save(); }
+  if (op === "clearDone") { db.missions = db.missions.filter((x) => !x.done); return save(); }
+  if (op === "rename") { db.name = b.name || db.name; return save(); }
+  return { ok: true };
+}
+
+// ================== Mapa ==================
+const map = L.map("map", { zoomControl: false, attributionControl: true, tap: true }).setView(CENTRO, 11);
+// Mapa gratuito do OpenStreetMap (sem chave). Para muito tráfego, troque por um provedor com chave (MapTiler, Stadia).
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+map.on("click", (e) => { if (escolhendo) { escolhendo(e.latlng); } });
+
+const ehMestre = () => sess && sess.role === "mestre";
+const urgente = (m) => !m.done && !m.locked && m.due && m.due <= hoje();
+function iconeDe(m) {
+  const c = CATS[m.cat] || CATS.outro;
+  const cls = ["pin", m.done ? "done" : "", m.locked ? "locked" : "", urgente(m) ? "urgente" : "", m.id === selId ? "sel" : ""].join(" ");
+  return L.divIcon({ className: "pin-wrap", iconSize: [42, 52], iconAnchor: [21, 50], html: `<div class="${cls}" style="--c:${c.c}"><span>${m.locked ? "🔒" : c.e}</span></div>` });
+}
+function desenhar() {
+  const vivos = new Set();
+  for (const m of jogo.missions) {
+    if (filtro === "ativas" && m.done) continue;
+    if (filtro === "feitas" && !m.done) continue;
+    vivos.add(m.id);
+    let mk = markers.get(m.id);
+    if (!mk) { mk = L.marker([m.lat, m.lng], { riseOnHover: true }).addTo(map); mk.on("click", () => abrirMissao(m.id)); markers.set(m.id, mk); }
+    mk.setLatLng([m.lat, m.lng]); mk.setIcon(iconeDe(m)); mk.setZIndexOffset(m.done ? -100 : urgente(m) ? 200 : 0);
+  }
+  for (const [id, mk] of markers) if (!vivos.has(id)) { map.removeLayer(mk); markers.delete(id); }
+  // HUD
+  const tot = jogo.missions.length, feitas = jogo.missions.filter((m) => m.done).length;
+  $("#nomeJogo").textContent = jogo.name || "Missões Brasília";
+  $("#progTxt").textContent = `${feitas}/${tot} concluídas`;
+  $("#progBar").style.width = tot ? (feitas / tot * 100) + "%" : "0";
+  $("#cash").textContent = money(jogo.missions.filter((m) => m.done).reduce((s, m) => s + (m.points || 0), 0));
+  listar();
+}
+function distTxt(m) {
+  if (!eu) return "";
+  const km = map.distance([eu.lat, eu.lng], [m.lat, m.lng]) / 1000;
+  return km < 1 ? Math.round(km * 1000) + " m" : km.toFixed(km < 10 ? 1 : 0).replace(".", ",") + " km";
+}
+function listar() {
+  const ms = jogo.missions.filter((m) => filtro === "todas" || (filtro === "feitas" ? m.done : !m.done));
+  const ativas = jogo.missions.filter((m) => !m.done).length;
+  $("#gavTitulo").textContent = ativas ? `${ativas} missõe${ativas > 1 ? "s" : ""} ativa${ativas > 1 ? "s" : ""}`.replace("missõe ativa", "missão ativa") : "Nenhuma missão ativa";
+  $("#gavSub").textContent = $("#gaveta").classList.contains("aberta") ? "toque para fechar" : "toque para ver a lista";
+  $("#lista").innerHTML = ms.length ? ms.map((m) => {
+    const c = CATS[m.cat] || CATS.outro;
+    const info = [m.locked ? "Libera " + fmtDia(m.unlock) : m.address, m.due && !m.done ? "prazo " + fmtDia(m.due) : "", distTxt(m)].filter(Boolean).join(" · ");
+    return `<button class="item ${m.done ? "ok" : ""}" data-id="${esc(m.id)}"><div class="ic" style="background:${c.c}">${m.locked ? "🔒" : c.e}</div>
+      <div class="tx"><b>${esc(m.title)}</b><small>${esc(info) || "&nbsp;"}</small></div>${m.points ? `<div class="pts">${money(m.points)}</div>` : ""}</button>`;
+  }).join("") : `<div class="vazio">${filtro === "feitas" ? "Nenhuma missão concluída ainda." : ehMestre() ? "Toque em <b>+ Nova missão</b> para criar a primeira." : "Nenhuma missão por enquanto. Aguarde novas ordens… 😎"}</div>`;
+}
+$("#lista").addEventListener("click", (e) => { const b = e.target.closest(".item"); if (b) abrirMissao(b.dataset.id, true); });
+$("#alca").onclick = () => { $("#gaveta").classList.toggle("aberta"); listar(); };
+document.querySelectorAll(".aba").forEach((a) => a.onclick = () => {
+  document.querySelectorAll(".aba").forEach((x) => x.classList.toggle("on", x === a));
+  filtro = a.dataset.f; desenhar();
+});
+function verTudo() {
+  const pts = jogo.missions.filter((m) => filtro === "todas" || (filtro === "feitas" ? m.done : !m.done)).map((m) => [m.lat, m.lng]);
+  if (eu) pts.push([eu.lat, eu.lng]);
+  if (pts.length > 1) map.fitBounds(pts, { padding: [70, 70], maxZoom: 15 }); else if (pts.length) map.setView(pts[0], 14); else map.setView(CENTRO, 11);
+}
+$("#btTudo").onclick = verTudo;
+
+// ================== Janela da missão ==================
+function abrir(html) { $("#janela").innerHTML = html; $("#fundo").hidden = false; }
+function fechar() { $("#fundo").hidden = true; if (selId) { selId = null; desenhar(); } }
+$("#fundo").addEventListener("click", (e) => { if (e.target.id === "fundo" || e.target.closest(".fechar")) fechar(); });
+
+function abrirMissao(id, voar) {
+  const m = jogo.missions.find((x) => x.id === id); if (!m) return;
+  selId = id; desenhar();
+  $("#gaveta").classList.remove("aberta");
+  if (voar) map.flyTo([m.lat, m.lng], Math.max(map.getZoom(), 15), { duration: .6 });
+  const c = CATS[m.cat] || CATS.outro;
+  if (m.locked) {
+    return abrir(`<button class="fechar">✕</button><div class="cab"><div class="ic" style="background:#2a2140">🔒</div><div><span class="etq">Missão secreta</span><h3 class="titulo">Em breve…</h3></div></div>
+      <p class="desc">Essa missão será liberada em <b>${esc(fmtDia(m.unlock))}</b>. Fique de olho no mapa! 👀</p>${m.points ? `<div class="chips"><span class="chip din">Vale ${money(m.points)}</span></div>` : ""}`);
+  }
+  const atrasada = !m.done && m.due && m.due < hoje();
+  const dest = `${m.lat},${m.lng}`;
+  abrir(`<button class="fechar">✕</button>
+    <div class="cab"><div class="ic" style="background:${c.c}">${c.e}</div><div><span class="etq">${esc(c.n)}${m.done ? " · concluída ✅" : ""}</span><h3 class="titulo">${esc(m.title)}</h3></div></div>
+    <div class="chips">
+      ${m.points ? `<span class="chip din">${money(m.points)}</span>` : ""}
+      ${m.reward ? `<span class="chip">🏆 ${esc(m.reward)}</span>` : ""}
+      ${m.due ? `<span class="chip ${atrasada ? "atr" : ""}">⏰ ${atrasada ? "Atrasada · " : "Até "}${esc(fmtDia(m.due))}</span>` : ""}
+      ${eu ? `<span class="chip">📏 ${distTxt(m)}</span>` : ""}
+      ${m.unlock && ehMestre() ? `<span class="chip">🔒 Libera ${esc(fmtDia(m.unlock))}</span>` : ""}
+    </div>
+    ${m.desc ? `<div class="desc">${esc(m.desc)}</div>` : ""}
+    ${m.address ? `<div class="end">📍 <span>${esc(m.address)}</span></div>` : ""}
+    ${m.done && m.doneAt ? `<div class="aviso">Concluída em ${new Date(m.doneAt).toLocaleString("pt-BR", {dateStyle:"short", timeStyle:"short"})}${m.note ? ` — “${esc(m.note)}”` : ""}</div>` : ""}
+    <div class="botoes">
+      <button class="bt pri cheio" id="btRota">🧭 Traçar rota no mapa</button>
+      <a class="bt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${dest}">🗺️ Google Maps</a>
+      <a class="bt" target="_blank" rel="noopener" href="https://waze.com/ul?ll=${dest}&navigate=yes">🚙 Waze</a>
+      ${!m.done ? `<textarea class="campo cheio" id="nota" style="grid-column:1/-1;min-height:56px" maxlength="300" placeholder="Comentário ao concluir (opcional)"></textarea>
+        <button class="bt ok cheio" id="btConcluir">✅ Concluir missão</button>`
+        : `<button class="bt cheio" id="btReabrir">↩️ Desfazer conclusão</button>`}
+      ${ehMestre() ? `<button class="bt" id="btEditar">✏️ Editar</button><button class="bt perigo" id="btApagar">🗑️ Excluir</button>` : ""}
+    </div>`);
+  $("#btRota").onclick = () => tracarRota(m);
+  if ($("#btConcluir")) $("#btConcluir").onclick = () => concluir(m, true, $("#nota").value);
+  if ($("#btReabrir")) $("#btReabrir").onclick = () => concluir(m, false);
+  if ($("#btEditar")) $("#btEditar").onclick = () => formMissao(m);
+  if ($("#btApagar")) $("#btApagar").onclick = async () => {
+    if (!confirm(`Excluir a missão "${m.title}"?`)) return;
+    try { await api("delete", { mid: m.id }); fechar(); toast("Missão excluída"); await puxar(true); } catch (e) { toast(e.message); }
+  };
+}
+
+async function concluir(m, done, note) {
+  try {
+    await api("done", { mid: m.id, done, note: done ? (note || "") : undefined });
+    fechar();
+    if (done) { comemorar(m); } else toast("Missão reaberta");
+    await puxar(true);
+  } catch (e) { toast(e.message); }
+}
+function comemorar(m) {
+  $("#cumpridaPts").textContent = m.points ? "+" + money(m.points) : (m.reward || "");
+  $("#cumprida").hidden = false; navigator.vibrate && navigator.vibrate([80, 60, 160]);
+  try { // jingle curto
+    const ac = new (window.AudioContext || window.webkitAudioContext)(); const t = ac.currentTime;
+    [523, 659, 784, 1047].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = "triangle"; o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+      g.gain.setValueAtTime(0, t + i * .12); g.gain.linearRampToValueAtTime(.18, t + i * .12 + .02); g.gain.exponentialRampToValueAtTime(.001, t + i * .12 + .4); o.start(t + i * .12); o.stop(t + i * .12 + .45); });
+  } catch {}
+  setTimeout(() => $("#cumprida").hidden = true, 2600);
+}
+
+// ================== Rota ==================
+function pedirLocal() {
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error("Este aparelho não informa a localização."));
+    navigator.geolocation.getCurrentPosition((p) => { setEu(p); ok(eu); }, () => no(new Error("Permita o acesso à localização para traçar a rota.")), { enableHighAccuracy: true, timeout: 12000 });
+  });
+}
+function setEu(p) {
+  eu = { lat: p.coords.latitude, lng: p.coords.longitude };
+  if (!euMarker) euMarker = L.marker([eu.lat, eu.lng], { icon: L.divIcon({ className: "pin-wrap", html: '<div class="eu"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), zIndexOffset: 1000, interactive: false }).addTo(map);
+  else euMarker.setLatLng([eu.lat, eu.lng]);
+}
+let vigia = null;
+$("#btLocal").onclick = async () => {
+  try { await pedirLocal(); map.flyTo([eu.lat, eu.lng], 15); listar();
+    if (!vigia && navigator.geolocation) vigia = navigator.geolocation.watchPosition(setEu, () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
+  } catch (e) { toast(e.message); }
+};
+async function tracarRota(m) {
+  fechar();
+  try {
+    if (!eu) { toast("Buscando sua localização…"); await pedirLocal(); }
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${eu.lng},${eu.lat};${m.lng},${m.lat}?overview=full&geometries=geojson`).then((r) => r.json());
+    if (!r.routes || !r.routes[0]) throw new Error("Não achei rota de carro até lá.");
+    const rt = r.routes[0], linha = rt.geometry.coordinates.map(([x, y]) => [y, x]);
+    if (rotaLayer) map.removeLayer(rotaLayer);
+    rotaLayer = L.layerGroup([L.polyline(linha, { color: "#3a1450", weight: 10, opacity: .55 }), L.polyline(linha, { color: "#ff4fa3", weight: 6 }), L.polyline(linha, { color: "#ffd1e8", weight: 2, dashArray: "4 10" })]).addTo(map);
+    map.fitBounds(linha, { padding: [80, 80] }); $("#toast").hidden = true;
+    const min = Math.round(rt.duration / 60), km = (rt.distance / 1000).toFixed(1).replace(".", ",");
+    const dest = `${m.lat},${m.lng}`;
+    $("#rotaInfo").innerHTML = `<b>${min < 60 ? min + " min" : Math.floor(min / 60) + "h" + String(min % 60).padStart(2, "0")}</b><span>${km} km até<br>${esc(m.title)}</span>
+      <a class="bt" style="padding:8px 10px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving">Ir ▶</a><button class="bt" style="padding:8px 10px" id="rotaX">✕</button>`;
+    $("#rotaInfo").hidden = false;
+    $("#rotaX").onclick = () => { map.removeLayer(rotaLayer); rotaLayer = null; $("#rotaInfo").hidden = true; };
+  } catch (e) { toast(e.message); }
+}
+
+// ================== Formulário (quem cria) ==================
+function formMissao(m) {
+  const novo = !m || !m.id; m = m ? { ...m } : { cat: "encomenda", points: 100 };
+  let pos = m.lat != null ? { lat: m.lat, lng: m.lng } : null, alvo = null;
+  abrir(`<button class="fechar">✕</button><h3 class="titulo">${novo ? "Nova missão" : "Editar missão"}</h3>
+    <label class="c">Título</label><input class="campo" id="fTitulo" maxlength="80" placeholder="Ex.: Buscar a encomenda" value="${esc(m.title)}">
+    <label class="c">Tipo (ícone no mapa)</label><div class="cats" id="fCats">${Object.entries(CATS).map(([k, c]) => `<button class="cat ${k === m.cat ? "on" : ""}" data-k="${k}" style="--c:${c.c}"><span>${c.e}</span>${c.n}</button>`).join("")}</div>
+    <label class="c">O que precisa ser feito</label><textarea class="campo" id="fDesc" maxlength="1500" placeholder="Detalhes, nome de quem entrega, horário, código de retirada…">${esc(m.desc)}</textarea>
+    <label class="c">Endereço</label>
+    <div style="display:flex;gap:6px"><input class="campo" id="fEnd" maxlength="240" placeholder="Ex.: Quadra 8 Sobradinho, ou cole um link do Google Maps" value="${esc(m.address)}"><button class="bt pri" id="fBuscar" style="flex:none">Buscar</button></div>
+    <div class="resultados" id="fRes"></div>
+    <div class="local-ok" id="fPos">${pos ? "📍 Local definido no mapa" : ""}</div>
+    <button class="bt" id="fMapa" style="width:100%;margin-top:8px">👆 Escolher / ajustar no mapa</button>
+    <p class="aviso">Endereços de Brasília (SQN, CLN, Quadra…) nem sempre são achados. Se não achar, busque algo próximo (comércio, bairro) e ajuste tocando no mapa.</p>
+    <div class="dupla">
+      <div><label class="c">Pontos ($)</label><input class="campo" id="fPts" type="number" min="0" max="100000" step="50" value="${esc(m.points ?? 100)}"></div>
+      <div><label class="c">Prêmio (opcional)</label><input class="campo" id="fPremio" maxlength="80" placeholder="Ex.: um beijo 😘" value="${esc(m.reward)}"></div>
+      <div><label class="c">Prazo</label><input class="campo" id="fPrazo" type="date" value="${esc(m.due)}"></div>
+      <div><label class="c">Secreta até</label><input class="campo" id="fLibera" type="date" value="${esc(m.unlock)}"></div>
+    </div>
+    <p class="aviso">“Secreta até”: o ícone aparece trancado 🔒 e os detalhes só são revelados nessa data.</p>
+    <div class="botoes"><button class="bt pri cheio" id="fSalvar">${novo ? "Publicar missão" : "Salvar alterações"}</button></div>`);
+  $("#fCats").onclick = (e) => { const b = e.target.closest(".cat"); if (!b) return; m.cat = b.dataset.k; document.querySelectorAll(".cat").forEach((x) => x.classList.toggle("on", x === b)); };
+  const marcar = (ll, nome) => {
+    pos = { lat: +ll.lat, lng: +ll.lng };
+    $("#fPos").textContent = "📍 Local definido" + (nome ? ": " + nome.split(",").slice(0, 3).join(",") : "");
+  };
+  $("#fBuscar").onclick = async () => {
+    const q = $("#fEnd").value.trim(); if (!q) return;
+    const coord = lerCoordenadas(q);
+    if (coord) { marcar(coord); $("#fRes").innerHTML = ""; return; }
+    $("#fRes").innerHTML = '<div class="aviso">Buscando…</div>';
+    try {
+      const rs = await geocodificar(q);
+      $("#fRes").innerHTML = rs.length ? rs.map((r, i) => `<button class="res" data-i="${i}">📍 ${esc(r.display_name)}</button>`).join("") : '<div class="aviso">Nada encontrado. Tente um ponto próximo ou escolha no mapa.</div>';
+      $("#fRes").onclick = (e) => { const b = e.target.closest(".res"); if (!b) return; const r = rs[b.dataset.i]; marcar({ lat: r.lat, lng: r.lon }, r.display_name); $("#fRes").innerHTML = ""; };
+    } catch { $("#fRes").innerHTML = '<div class="aviso">A busca falhou. Escolha no mapa.</div>'; }
+  };
+  $("#fEnd").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#fBuscar").click(); } };
+  $("#fMapa").onclick = () => {
+    // guarda o que já foi digitado, esconde a janela e espera o toque no mapa
+    Object.assign(m, lerForm());
+    $("#fundo").hidden = true; $("#escolha").hidden = false;
+    if (pos) map.setView([pos.lat, pos.lng], 16);
+    if (pos) alvo = L.marker([pos.lat, pos.lng], { icon: L.divIcon({ className: "pin-wrap", html: '<div class="alvo"></div>', iconSize: [26, 26], iconAnchor: [13, 13] }) }).addTo(map);
+    escolhendo = async (ll) => {
+      escolhendo = null; $("#escolha").hidden = true; if (alvo) map.removeLayer(alvo);
+      m.lat = ll.lat; m.lng = ll.lng;
+      if (!m.address) { try { const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=pt-BR&lat=${ll.lat}&lon=${ll.lng}`).then((r) => r.json()); if (r.display_name) m.address = r.display_name.split(",").slice(0, 4).join(","); } catch {} }
+      formMissao(m);
+      $("#fPos").textContent = "📍 Local escolhido no mapa";
+    };
+  };
+  $("#escolhaCancelar").onclick = () => { escolhendo = null; $("#escolha").hidden = true; if (alvo) map.removeLayer(alvo); $("#fundo").hidden = false; };
+  const lerForm = () => ({ title: $("#fTitulo").value.trim(), desc: $("#fDesc").value.trim(), address: $("#fEnd").value.trim(), points: +$("#fPts").value || 0,
+    reward: $("#fPremio").value.trim(), due: $("#fPrazo").value, unlock: $("#fLibera").value, cat: m.cat });
+  $("#fSalvar").onclick = async () => {
+    const d = lerForm();
+    if (!d.title) return toast("Dê um título para a missão.");
+    if (!pos) return toast("Defina o local: busque o endereço ou escolha no mapa.");
+    const mission = { ...d, lat: pos.lat, lng: pos.lng };
+    if (m.id) mission.id = m.id;
+    $("#fSalvar").disabled = true;
+    try { await api("save", { mission }); fechar(); toast(novo ? "Missão publicada! 🎯" : "Missão atualizada"); await puxar(true); map.flyTo([pos.lat, pos.lng], 15); }
+    catch (e) { toast(e.message); $("#fSalvar").disabled = false; }
+  };
+}
+$("#fab").onclick = () => formMissao(null);
+
+function lerCoordenadas(q) {
+  // "-15.79, -47.88" ou links do Google Maps com @lat,lng / q=lat,lng / !3dlat!4dlng
+  let x = q.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || q.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || q.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/) || q.match(/^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/);
+  return x ? { lat: +x[1], lng: +x[2] } : null;
+}
+async function geocodificar(q) {
+  const busca = async (t) => (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=br&accept-language=pt-BR&viewbox=${DF_VIEWBOX}&q=${encodeURIComponent(t)}`)).json();
+  let rs = await busca(q);
+  if (!rs.length && !/bras[ií]lia|\bdf\b|distrito federal/i.test(q)) rs = await busca(q + ", Distrito Federal");
+  return rs;
+}
+
+// ================== Ajustes ==================
+$("#btAjustes").onclick = () => {
+  const link = sess.local ? "" : `${location.origin}${location.pathname}#codigo=${jogo.code}`;
+  abrir(`<button class="fechar">✕</button><h3 class="titulo">Ajustes</h3>
+    <p class="aviso">Você está como <b>${ehMestre() ? "quem cria as missões" : "jogador"}</b>${sess.local ? " · modo de teste, só neste aparelho" : ""}.</p>
+    ${ehMestre() && !sess.local ? `<label class="c">Código do jogador</label><div class="codigo">${esc(jogo.code)}</div>
+      <p class="aviso">No celular dele: abra este app → “Recebi um código” → digite o código. Ou envie o link:</p>
+      <div class="botoes"><button class="bt pri" id="aCompart">📤 Enviar convite</button><button class="bt" id="aNovo">🔄 Trocar código</button></div>
+      <p class="aviso">Trocar o código desconecta o jogador atual.</p><hr class="s">` : ""}
+    ${ehMestre() ? `<label class="c">Nome do jogo</label><div style="display:flex;gap:6px"><input class="campo" id="aNome" maxlength="40" value="${esc(jogo.name)}"><button class="bt" id="aSalvaNome">OK</button></div>
+      <div class="botoes"><button class="bt cheio" id="aLimpar">🧹 Apagar missões concluídas</button></div><hr class="s">` : ""}
+    <div class="botoes">
+      ${"Notification" in window ? `<button class="bt cheio" id="aNotif">🔔 Avisos no aparelho ${Notification.permission === "granted" ? "(ativos)" : ""}</button>` : ""}
+      <button class="bt perigo cheio" id="aSair">🚪 Sair deste jogo</button>
+    </div>
+    <p class="aviso">${ehMestre() && !sess.local ? "Guarde este aparelho conectado: a chave de quem cria fica só nele. " : ""}Mapa © OpenStreetMap. Rotas: OSRM.</p>`);
+  if ($("#aCompart")) $("#aCompart").onclick = async () => {
+    const txt = `🎮 Tenho missões para você em Brasília! Abra ${link} (código ${jogo.code})`;
+    if (navigator.share) { try { await navigator.share({ title: "Missões Brasília", text: txt }); } catch {} }
+    else { await navigator.clipboard.writeText(txt); toast("Convite copiado!"); }
+  };
+  if ($("#aNovo")) $("#aNovo").onclick = async () => { if (!confirm("Gerar um código novo? O jogador atual precisará entrar de novo.")) return; try { await api("newCode"); await puxar(true); $("#btAjustes").click(); } catch (e) { toast(e.message); } };
+  if ($("#aSalvaNome")) $("#aSalvaNome").onclick = async () => { try { await api("rename", { name: $("#aNome").value }); await puxar(true); toast("Nome salvo"); } catch (e) { toast(e.message); } };
+  if ($("#aLimpar")) $("#aLimpar").onclick = async () => { if (!confirm("Apagar todas as missões concluídas?")) return; try { await api("clearDone"); await puxar(true); toast("Concluídas apagadas"); fechar(); } catch (e) { toast(e.message); } };
+  if ($("#aNotif")) $("#aNotif").onclick = async () => { const p = await Notification.requestPermission(); toast(p === "granted" ? "Avisos ativados" : "Avisos bloqueados no navegador"); fechar(); };
+  $("#aSair").onclick = () => { if (!confirm(ehMestre() && !sess.local ? "Sair? Sem a chave deste aparelho você não poderá mais editar este jogo." : "Sair deste jogo?")) return; store.del("ms_sess"); store.del("ms_seen"); location.hash = ""; location.reload(); };
+};
+
+// ================== Sincronização ==================
+function avisar(txt) {
+  toast(txt);
+  if (document.hidden && "Notification" in window && Notification.permission === "granted") { try { new Notification("Missões Brasília", { body: txt, icon: "icon.svg" }); } catch {} }
+}
+function novidades(antes, depois) {
+  const vistos = store.get("ms_seen", null);
+  const atual = Object.fromEntries(depois.map((m) => [m.id, (m.done ? 1 : 0) + (m.locked ? 2 : 0)]));
+  if (vistos) {
+    for (const m of depois) {
+      const v = vistos[m.id];
+      if (v === undefined && !ehMestre()) avisar(m.locked ? "🔒 Nova missão secreta no mapa!" : `📍 Nova missão: ${m.title}`);
+      else if (v !== undefined && (v & 2) && !m.locked && !ehMestre()) avisar(`🔓 Missão liberada: ${m.title}`);
+      else if (v !== undefined && !(v & 1) && m.done && ehMestre()) avisar(`✅ Missão cumprida: ${m.title}`);
+    }
+  }
+  store.set("ms_seen", atual);
+}
+async function puxar(forcar) {
+  try {
+    const r = await api("get", { v: forcar ? 0 : jogo.v });
+    $("#sync").hidden = true;
+    if (r.same) return;
+    novidades(jogo.missions, r.missions || []);
+    jogo = { v: r.v, name: r.name, code: r.code || jogo.code, missions: r.missions || [] };
+    if (r.role && r.role !== sess.role) { sess.role = r.role; store.set("ms_sess", sess); montar(); }
+    desenhar();
+  } catch (e) {
+    if (e.status === 401) { store.del("ms_sess"); toast(e.message); setTimeout(() => location.reload(), 1500); return; }
+    $("#sync").textContent = "⚠️ Sem conexão — tentando de novo"; $("#sync").className = "erro"; $("#sync").hidden = false;
+  }
+}
+function iniciarSync() {
+  clearInterval(pollT);
+  if (sess.local) return;
+  pollT = setInterval(() => { if (!document.hidden) puxar(); }, POLL_MS);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && sess) puxar(); });
+
+// ================== Início ==================
+let toastT;
+function toast(t) { const el = $("#toast"); el.textContent = t; el.hidden = false; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => { el.style.opacity = 0; setTimeout(() => el.hidden = true, 300); }, 3200); }
+function erroInicio(t) { $("#inicioErro").textContent = t; $("#inicioErro").hidden = !t; }
+function montar() {
+  $("#inicio").hidden = true;
+  ["#hud", "#lado", "#gaveta"].forEach((s) => $(s).hidden = false);
+  $("#fab").hidden = !ehMestre();
+}
+async function entrarNoJogo(s) {
+  sess = s; store.set("ms_sess", s); montar();
+  await puxar(true); iniciarSync();
+  if (jogo.missions.length) verTudo();
+}
+$("#btCriar").onclick = async () => {
+  erroInicio("");
+  try { const r = await api("create", {}); await entrarNoJogo({ id: r.id, key: r.key, role: "mestre" }); jogo.code = r.code; toast("Jogo criado! Crie a primeira missão 🎯"); setTimeout(() => $("#btAjustes").click(), 400); }
+  catch (e) { erroInicio(e.message + (e.status === 503 || !e.status ? " Use o modo de teste abaixo enquanto o servidor não está configurado." : "")); }
+};
+$("#btTenho").onclick = () => { $("#entrarBox").hidden = false; $("#codigoIn").focus(); };
+$("#btEntrar").onclick = async () => {
+  erroInicio("");
+  const code = $("#codigoIn").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code.length !== 8) return erroInicio("O código tem 8 letras e números.");
+  try { const r = await api("join", { code }); location.hash = ""; await entrarNoJogo({ id: r.id, key: r.key, role: "jogador" }); toast("Bem-vindo ao jogo! 🎮"); }
+  catch (e) { erroInicio(e.message); }
+};
+$("#codigoIn").onkeydown = (e) => { if (e.key === "Enter") $("#btEntrar").click(); };
+$("#btSoAqui").onclick = () => entrarNoJogo({ local: true, role: "mestre", id: "local" });
+
+(function boot() {
+  const h = location.hash.match(/codigo=([A-Za-z0-9]{8})/);
+  if (sess) { montar(); puxar(true).then(() => { iniciarSync(); if (jogo.missions.length) verTudo(); }); return; }
+  $("#inicio").hidden = false;
+  if (h) { $("#entrarBox").hidden = false; $("#codigoIn").value = h[1].toUpperCase(); }
+})();
+if ("serviceWorker" in navigator && location.protocol === "https:") addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
+</body>
+</html>
