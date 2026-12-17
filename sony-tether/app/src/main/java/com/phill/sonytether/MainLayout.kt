@@ -473,7 +473,7 @@ internal fun MainActivity.buildUi() {
         addView(ui.card().apply {
             addView(ui.cardTitle(R.drawable.ic_auto_awesome, "Evento todo"))
             addView(ui.grid(
-                ui.tile(R.drawable.ic_upload_file, "Upload ao vivo\nFotop e Banlek") { chooseLive() },
+                ui.tile(R.drawable.ic_upload_file, "Upload ao vivo") { chooseLive() }.apply { text = tileText("Upload ao vivo", "Fotop, Banlek, Drive") },
                 printFavoritesButton,
                 heightDp = 104,
             ))

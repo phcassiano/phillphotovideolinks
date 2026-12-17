@@ -81,6 +81,7 @@ internal fun MainActivity.chooseEventMode() {
         "select" to "Seleção automática (separa tremidas, olhos fechados e repetidas)",
         "fotop" to "Upload na hora para a Fotop",
         "banlek" to "Upload na hora para a Banlek",
+        "drive" to "Cópia na hora no Google Drive (pelo Autosync)",
         "gallery" to "Galeria do cliente no ar (QR Code e slideshow)",
     )
     val checks = items.map { (key, text) ->
@@ -172,6 +173,13 @@ internal fun MainActivity.editLive(target: LiveTarget) {
         setTextColor(Palette.TEXT)
         setPadding(0, dp(4), 0, dp(10))
     }
+    val large = Switch(this).apply {
+        text = "Alta resolução (até 4096 px) em vez de 3000 px"
+        isChecked = settings.large
+        setTextColor(Palette.TEXT)
+        setPadding(0, dp(4), 0, dp(4))
+    }
+    if (target == LiveTarget.DRIVE) PhotoStore.makeFolder(target.folder)
     val skip = Switch(this).apply {
         text = "Pular as separadas pela seleção automática (tremidas, olhos fechados, repetidas)"
         isChecked = settings.skipRejected
@@ -186,10 +194,12 @@ internal fun MainActivity.editLive(target: LiveTarget) {
         addView(ui.text("Quais fotos", 13f, Palette.TEXT, bold = true))
         addView(group)
         addView(skip)
+        if (target.canSendLarge) addView(large)
         addView(ui.text("Como funciona", 13f, Palette.TEXT, bold = true), ui.wrap(14))
         liveSteps(target).forEachIndexed { i, step -> addView(ui.text("${i + 1}.  $step", 13f, Palette.TEXT2), ui.wrap(6)) }
         addView(label(
-            "As fotos vão em JPEG de 3000 px no lado maior, com o seu preset, edições e recorte, sem a sua marca d'água, e com nomes únicos " +
+            (if (target == LiveTarget.DRIVE) "Cada sessão vira uma subpasta com o nome dela. " else "") +
+            "As fotos vão em JPEG de ${if (target.canSendLarge && settings.large) "até 4096" else "3000"} px no lado maior, com o seu preset, edições e recorte, sem a sua marca d'água, e com nomes únicos " +
                 "(sessão, data e número). Esconder uma foto tira ela da pasta; mudar o preset refaz a cópia com o mesmo nome.",
             12f, MUTED,
         ).apply { setPadding(0, dp(12), 0, 0) })
@@ -205,6 +215,7 @@ internal fun MainActivity.editLive(target: LiveTarget) {
             settings.mode = (group.checkedRadioButtonId - 1).coerceIn(0, 2)
             settings.auto = auto.isChecked
             settings.skipRejected = skip.isChecked
+            settings.large = large.isChecked
             val wanted = shoot.photos.filter { settings.wants(it) }
             // Fotos que saíram da seleção (escondidas, sem ♥…) saem da pasta.
             shoot.photos.filter { settings.copy(it) != null && !settings.wants(it) }.forEach { removeLive(target, it) }
@@ -215,7 +226,7 @@ internal fun MainActivity.editLive(target: LiveTarget) {
                 exportLive(target, wanted, announce = true)
             }
         }
-        .setNeutralButton("Abrir o app da ${target.title}") { _, _ -> openLiveApp(target) }
+        .setNeutralButton("Abrir o ${target.appName}") { _, _ -> openLiveApp(target) }
         .setNegativeButton("Cancelar", null)
         .show()
 }
@@ -233,6 +244,14 @@ internal fun MainActivity.liveSteps(target: LiveTarget): List<String> = when (ta
         "Ligue \"Enviar na hora\" aqui. Cada foto que chega da câmera vai para a pasta e o Uploader sobe sozinho.",
         "Se o Uploader não estiver disponível para Android, suba a pasta pelo site da Banlek no Chrome (Álbuns › enviar fotos).",
     )
+    LiveTarget.DRIVE -> listOf(
+        "Instale o Autosync for Google Drive (também aparece como Drive Sync, da MetaCtrl) e entre com a sua conta Google.",
+        "No Autosync, crie um par de pastas (folder pair): pasta do tablet ${target.path}; pasta no Drive, por exemplo \"Revela\". Cada sessão entra como uma subpasta com o nome dela.",
+        "Método de sincronização: Somente enviar (Upload only). Não use \"enviar e apagar\" nem \"espelho\": assim esvaziar a pasta no tablet não apaga nada no Drive, e nenhuma foto sobe duas vezes.",
+        "Nos ajustes do Autosync, ligue o envio instantâneo (instant upload). Se for usar 4G no evento, permita sincronizar pelos dados móveis.",
+        "Ligue \"Enviar na hora\" aqui. Cada foto que chega da câmera vai para a pasta e o Autosync sobe sozinho.",
+        "A versão grátis do Autosync aceita um par de pastas e arquivos de até 10 MB: as fotos de 3000 px ficam bem abaixo disso. Em alta resolução, confira o tamanho ou use a versão paga.",
+    )
 }
 
 internal fun MainActivity.openLiveApp(target: LiveTarget) {
@@ -241,23 +260,23 @@ internal fun MainActivity.openLiveApp(target: LiveTarget) {
         runCatching { startActivity(intent) }
         return
     }
-    Toast.makeText(this, "App da ${target.title} não encontrado no tablet. Abrindo a loja.", Toast.LENGTH_LONG).show()
+    Toast.makeText(this, "${target.appName.replaceFirstChar { it.uppercase() }} não encontrado no tablet. Abrindo a loja.", Toast.LENGTH_LONG).show()
     runCatching { startActivity(target.storeIntent()) }.onFailure { runCatching { startActivity(target.siteIntent()) } }
 }
 
 /** Depois que a plataforma terminou de subir o evento: a pasta fica limpa para o próximo. */
 internal fun MainActivity.confirmEmptyLive(target: LiveTarget) {
     AlertDialog.Builder(this)
-        .setTitle("Esvaziar a pasta da ${target.title}?")
+        .setTitle("Esvaziar a pasta ${target.path}?")
         .setMessage(
-            "Faça isso só depois que o app da ${target.title} terminar de subir as fotos deste evento. " +
+            "Faça isso só depois que o ${target.appName} terminar de subir as fotos deste evento. " +
                 "Saem só as cópias da pasta ${target.path}; as fotos da sessão e o que já está na ${target.title} ficam.",
         )
         .setPositiveButton("Esvaziar") { _, _ ->
             val settings = live.getValue(target)
             settings.round = settings.round + 1
             processor.execute {
-                val gone = PhotoStore.emptyFolder(this, target.folder)
+                val gone = PhotoStore.emptyFolder(this, target.folder, subfolders = target == LiveTarget.DRIVE)
                 main.post {
                     shoot.photos.forEach { p -> p.uploads[target.id]?.takeIf { it.round >= 0 }?.let { p.uploads.remove(target.id) } }
                     sessions.save(shoot)

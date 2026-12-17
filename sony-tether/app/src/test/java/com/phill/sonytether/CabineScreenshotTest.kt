@@ -357,7 +357,14 @@ class CabineScreenshotTest {
 
     /** QR na tela: primeiro o Wi-Fi do tablet, depois o link da foto. */
     @Test
-    fun qrForTheGuest() {
+    fun qrForTheGuest() = qrScreen("cabine-8-qr.png", buttons = true)
+
+    /** Em pé: a foto em cima e o painel com os dois QRs embaixo. */
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-port-xhdpi")
+    fun qrForTheGuestPortrait() = qrScreen("cabine-8-qr-em-pe.png", buttons = false)
+
+    private fun qrScreen(name: String, buttons: Boolean) {
         val dir = System.getProperty("screenshots")?.let(::File)
         assumeTrue(dir != null)
         androidx_context().getSharedPreferences("cabine", android.content.Context.MODE_PRIVATE).edit()
@@ -370,13 +377,16 @@ class CabineScreenshotTest {
         }
         activity.onShot(ShotTarget(ShootSession("t", "Cabine", "t", 0), 1, "Cabine_001.jpg"), photo, null)
         settle()
-        save(activity.window.decorView, File(dir, "cabine-7-botoes.png"))
+        if (buttons) save(activity.window.decorView, File(dir, "cabine-7-botoes.png"))
         CabineActivity::class.java.getDeclaredMethod("showQrOverlay", String::class.java).apply { isAccessible = true }
             .invoke(activity, "http://192.168.43.1:8090/f/k3m9q2x7wa")
         settle()
-        org.junit.Assert.assertNotNull(activity.window.decorView.findViewWithContentDescription("Conecte no Wi-Fi"))
-        org.junit.Assert.assertNotNull(activity.window.decorView.findViewWithContentDescription("Baixe a sua foto"))
-        save(activity.window.decorView, File(dir, "cabine-8-qr.png"))
+        org.junit.Assert.assertNotNull(activity.window.decorView.findViewWithContentDescription("QR Code do Wi-Fi"))
+        org.junit.Assert.assertNotNull(activity.window.decorView.findViewWithContentDescription("QR Code para baixar a foto"))
+        save(activity.window.decorView, File(dir, name))
+        // A seta fecha a tela e volta para a foto.
+        activity.window.decorView.findViewWithContentDescription("Fechar")!!.performClick()
+        org.junit.Assert.assertNull(activity.window.decorView.findViewWithContentDescription("QR Code para baixar a foto")?.takeIf { it.isShown })
     }
 
     private fun androidx_context(): android.content.Context = org.robolectric.RuntimeEnvironment.getApplication()

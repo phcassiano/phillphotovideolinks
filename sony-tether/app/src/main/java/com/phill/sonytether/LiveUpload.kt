@@ -10,13 +10,22 @@ import android.net.Uri
  * plataforma vigia e sobe sozinho. A Fotop e a Banlek não têm envio aberto para outros apps:
  * o caminho delas é a pasta monitorada.
  */
-enum class LiveTarget(val id: String, val title: String, val packageName: String?, val site: String) {
-    FOTOP("fotop", "Fotop", "com.fotop.fotografos", "https://fotop.com/photographers"),
-    BANLEK("banlek", "Banlek", null, "https://banlek.com");
+enum class LiveTarget(val id: String, val title: String, val packageName: String?, val site: String, val appName: String) {
+    FOTOP("fotop", "Fotop", "com.fotop.fotografos", "https://fotop.com/photographers", "app da Fotop"),
+    BANLEK("banlek", "Banlek", null, "https://banlek.com", "app da Banlek"),
+
+    /** Google Drive pelo Autosync (Drive Sync, da MetaCtrl), que vigia a pasta e sobe para o Drive. */
+    DRIVE("drive", "Google Drive", "com.ttxapps.drivesync", "https://play.google.com/store/apps/details?id=com.ttxapps.drivesync", "Autosync");
 
     /** Imagens/Revela/<pasta>: a mesma em todos os eventos, para configurar o app de envio uma vez só. */
-    val folder get() = "$title ao vivo"
+    val folder get() = if (this == DRIVE) "Google Drive" else "$title ao vivo"
     val path get() = "Imagens › ${PhotoStore.FOLDER} › $folder"
+
+    /** No Drive, cada sessão ganha a sua subpasta (o Autosync leva as subpastas junto); nas outras, tudo na pasta. */
+    fun folderFor(sessionFolder: String) = if (this == DRIVE) "$folder/$sessionFolder" else folder
+
+    /** O Autosync não vê o tamanho da plataforma: no Drive dá para mandar em alta resolução. */
+    val canSendLarge get() = this == DRIVE
 
     /** O app da plataforma no tablet, se estiver instalado (pelo pacote ou pelo nome na tela inicial). */
     fun launchIntent(context: Context): Intent? {
@@ -61,6 +70,11 @@ class LiveSettings(context: Context, val target: LiveTarget) {
     var skipRejected: Boolean
         get() = prefs.getBoolean("$key.skipRejected", true)
         set(value) = prefs.edit().putBoolean("$key.skipRejected", value).apply()
+
+    /** Só no Drive: alta resolução (até 4096 px) em vez dos 3000 px das plataformas. */
+    var large: Boolean
+        get() = prefs.getBoolean("$key.large", false)
+        set(value) = prefs.edit().putBoolean("$key.large", value).apply()
 
     /** Sobe quando a pasta é esvaziada para o próximo evento: cópias de rodadas antigas não valem mais. */
     var round: Int

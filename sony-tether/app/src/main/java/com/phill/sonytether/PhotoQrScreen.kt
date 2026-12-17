@@ -26,6 +26,9 @@ object PhotoQrScreen {
         val byline: String = "",
         val logo: Bitmap? = null,
         val date: LocalDate = LocalDate.now(),
+        /** Wi-Fi para o convidado entrar antes (nome e o texto do QR de Wi-Fi); vazio, só o QR da foto. */
+        val wifiName: String = "",
+        val wifiQr: String? = null,
     )
 
     fun build(context: Context, content: Content, onClose: () -> Unit): View {
@@ -76,26 +79,42 @@ object PhotoQrScreen {
                 addView(badge, LinearLayout.LayoutParams(dp(40), dp(40)))
                 addView(ui.text("por ${content.byline}", 16f, Palette.TEXT), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
             }, ui.wrap(12))
-            addView(ui.text("No mesmo Wi-Fi do tablet · não precisa de internet", 12f, Palette.TEXT3), ui.wrap(14))
+            addView(ui.text(
+                if (content.wifiQr != null) "Primeiro entre no Wi-Fi \"${content.wifiName}\", depois baixe a foto"
+                else "No mesmo Wi-Fi do tablet · não precisa de internet", 12f, Palette.TEXT3), ui.wrap(14))
         }
 
         // QR num cartão branco arredondado, com margem clara para o celular ler fácil.
-        val qr = FrameLayout(context).apply {
+        fun qrCard(text: String, description: String) = FrameLayout(context).apply {
             background = ui.rounded(Color.WHITE, 18)
             elevation = dp(6).toFloat()
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            contentDescription = "QR Code para baixar a foto"
+            contentDescription = description
             addView(ImageView(context).apply {
-                setImageBitmap(QrCode.encode(content.url).toBitmap(10))
+                setImageBitmap(QrCode.encode(text).toBitmap(10))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        val wifiQr = content.wifiQr
+        // Com Wi-Fi: dois passos lado a lado, 1 entra na rede e 2 baixa a foto.
+        val qr: View = if (wifiQr == null) qrCard(content.url, "QR Code para baixar a foto") else LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val size = if (portrait) 184 else 150
+            fun step(label: String, card: View) = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(ui.text(label, 15f, Palette.GOLD, bold = true))
+                addView(card, LinearLayout.LayoutParams(dp(size), dp(size)).apply { topMargin = dp(10) })
+            }
+            addView(step("1  Entre no Wi-Fi", qrCard(wifiQr, "QR Code do Wi-Fi")))
+            addView(step("2  Baixe a foto", qrCard(content.url, "QR Code para baixar a foto")), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(24) })
         }
 
         // A foto aparece inteira (com moldura, se houver); o fundo é a própria foto bem desfocada e
         // escurecida, e o texto fica num painel escuro sólido para ler bem sobre qualquer imagem.
         val panel = LinearLayout(context).apply {
             background = ui.rounded(0xF20D0D10.toInt(), 22, Palette.STROKE)
-            if (portrait) {
+            if (portrait && wifiQr == null) {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(28), dp(24), dp(24), dp(24))
@@ -106,7 +125,8 @@ object PhotoQrScreen {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(28), dp(28), dp(28), dp(28))
                 addView(info, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                addView(qr, LinearLayout.LayoutParams(dp(qrSize), dp(qrSize)).apply { topMargin = dp(22) })
+                val side = if (wifiQr == null) dp(qrSize) else WRAP_CONTENT
+                addView(qr, LinearLayout.LayoutParams(side, side).apply { topMargin = dp(22) })
             }
         }
         val picture = ImageView(context).apply {

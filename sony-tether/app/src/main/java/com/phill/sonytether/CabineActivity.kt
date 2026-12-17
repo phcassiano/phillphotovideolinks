@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbConstants
@@ -767,39 +768,22 @@ class CabineActivity : Activity(), CameraSession.Listener {
         }
     }
 
+    /** A foto que está na tela (com filtro e, se ligado, a moldura) com o QR ao lado, em tela cheia. */
     private fun showQrOverlay(url: String) {
         qrOverlay.removeAllViews()
         val wifi = guestWifi
-        fun step(number: String?, title: String, subtitle: String, text: String) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(ui.text(listOfNotNull(number, title).joinToString("  "), 22f, Palette.GOLD, bold = true).apply { gravity = Gravity.CENTER })
-            addView(ImageView(this@CabineActivity).apply {
-                setImageBitmap(QrCode.encode(text).toBitmap(16))
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                background = ui.rounded(Color.WHITE, 18)
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                contentDescription = title
-            }, LinearLayout.LayoutParams(dp(QR_DP), dp(QR_DP)).apply { topMargin = dp(16) })
-            addView(ui.text(subtitle, 15f, Palette.TEXT2).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(QR_DP + 40), WRAP_CONTENT).apply { topMargin = dp(12) })
-        }
-        val landscape = resources.configuration.screenWidthDp > resources.configuration.screenHeightDp
-        val steps = LinearLayout(this).apply {
-            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            if (wifi.isNotEmpty()) {
-                addView(step("1", "Conecte no Wi-Fi", "Rede \"$wifi\"", GalleryServer.wifiQr(wifi, guestWifiPassword)))
-                addView(View(this@CabineActivity), LinearLayout.LayoutParams(dp(56), dp(40)))
-            }
-            addView(step(if (wifi.isNotEmpty()) "2" else null, "Baixe a sua foto", "Abra o link e toque em Baixar a foto.", url))
-        }
-        qrOverlay.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(ui.text("Aponte a câmera do celular", 28f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER })
-            addView(steps, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
-            addView(ui.text("Toque na tela para voltar", 14f, Palette.TEXT3).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
-        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        val shown = (photo.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return
+        val brand = BrandSettings(this)
+        val logo = if (brand.useLogo) Watermark(this).logoPng()?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } else null
+        val content = PhotoQrScreen.Content(
+            photo = shown, url = url,
+            event = printFrame.title,
+            byline = brand.studio.ifBlank { brand.instagram.takeIf { it.isNotBlank() }?.let { "@" + it.removePrefix("@") } ?: "" },
+            logo = logo,
+            wifiName = wifi,
+            wifiQr = wifi.takeIf { it.isNotEmpty() }?.let { GalleryServer.wifiQr(it, guestWifiPassword) },
+        )
+        qrOverlay.addView(PhotoQrScreen.build(this, content) { hideQr() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         qrOverlay.visibility = View.VISIBLE
         main.removeCallbacks(hideQrLater)
         main.postDelayed(hideQrLater, QR_TIMEOUT_MS)
@@ -1221,7 +1205,6 @@ class CabineActivity : Activity(), CameraSession.Listener {
         const val THUMB_PX = 320
         const val EXPORT_PX = 4096
         const val ACTIONS_DP = 320
-        const val QR_DP = 300
         const val QR_TIMEOUT_MS = 90_000L
     }
 }

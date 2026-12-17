@@ -48,17 +48,28 @@ object PhotoStore {
     }
 
     /** Apaga os arquivos do app em Imagens/Revela/<folder> (outros apps não deixam apagar os deles). Quantos saíram. */
-    fun emptyFolder(context: Context, folder: String): Int {
+    fun emptyFolder(context: Context, folder: String, subfolders: Boolean = false): Int {
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val path = "${Environment.DIRECTORY_PICTURES}/$FOLDER/$folder/"
         val uris = ArrayList<Uri>()
+        val where = if (subfolders) "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" else "${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+        val arg = if (subfolders) path.replace("%", "\\%").replace("_", "\\_") + "%" else path
         runCatching {
-            context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(path), null)?.use { c ->
+            context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), if (subfolders) "$where ESCAPE '\\'" else where, arrayOf(arg), null)?.use { c ->
                 while (c.moveToNext()) uris += android.content.ContentUris.withAppendedId(collection, c.getLong(0))
             }
         }
         return uris.count { runCatching { context.contentResolver.delete(it, null, null) > 0 }.getOrDefault(false) }
     }
+
+    /**
+     * Cria Imagens/Revela/<folder> já vazia, para o app de sincronização encontrar a pasta antes da
+     * primeira foto. Em aparelhos que não deixam, a pasta nasce com a primeira foto.
+     */
+    fun makeFolder(folder: String): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "$FOLDER/$folder").let { it.isDirectory || it.mkdirs() }
+    }.getOrDefault(false)
 
     /** O app ainda consegue abrir este arquivo? (Fotos de antes de reinstalar o app deixam de ser dele.) */
     fun canRead(context: Context, uri: Uri?): Boolean = uri != null &&
