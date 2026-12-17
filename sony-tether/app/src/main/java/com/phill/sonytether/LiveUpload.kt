@@ -21,8 +21,12 @@ enum class LiveTarget(val id: String, val title: String, val packageName: String
     val folder get() = if (this == DRIVE) DRIVE_FOLDER else "$title ao vivo"
     val path get() = if (folder.startsWith("/")) folder.trim('/').replace("/", " › ") else "Imagens › ${PhotoStore.FOLDER} › $folder"
 
-    /** No Drive, cada sessão ganha a sua subpasta (o Autosync leva as subpastas junto); nas outras, tudo na pasta. */
-    fun folderFor(sessionFolder: String) = if (this == DRIVE) "$folder/$sessionFolder" else folder
+    /**
+     * No Drive, uma pasta só por evento, com o nome dele (o da moldura/impressão); trocou o evento,
+     * as fotos novas vão para a pasta nova. Sem nome, a pasta do dia. Nas outras, tudo na pasta fixa.
+     */
+    fun folderFor(event: String, now: Long = System.currentTimeMillis()) =
+        if (this == DRIVE) "$folder/${eventFolder(event, now)}" else folder
 
     /** O Autosync não vê o tamanho da plataforma: no Drive dá para mandar em alta resolução. */
     val canSendLarge get() = this == DRIVE
@@ -48,6 +52,11 @@ enum class LiveTarget(val id: String, val title: String, val packageName: String
     companion object {
         /** A pasta que o DriveSync (Autosync) vigia: DCIM/revela/drive na memória interna, ligada a /revela no Drive. */
         const val DRIVE_FOLDER = "/DCIM/revela/drive"
+
+        /** "Benza no P10" fica "Benza no P10" (sem barras nem caracteres que o Drive ou o Android recusam); vazio, "2026-12-17". */
+        fun eventFolder(event: String, now: Long = System.currentTimeMillis()): String =
+            event.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+"), " ").replace(Regex("\\s+"), " ").trim().trim('.').take(80)
+                .ifEmpty { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now)) }
     }
 
     fun siteIntent(): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(site))
@@ -82,9 +91,9 @@ class LiveSettings(private val context: Context, val target: LiveTarget) {
         get() = prefs.getBoolean("$key.skipRejected", target != LiveTarget.DRIVE)
         set(value) = prefs.edit().putBoolean("$key.skipRejected", value).apply()
 
-    /** Só no Drive: alta resolução (até 4096 px) em vez dos 3000 px das plataformas. */
+    /** Só no Drive (e já ligado nele): alta resolução (até 4096 px) em vez dos 3000 px das plataformas. */
     var large: Boolean
-        get() = prefs.getBoolean("$key.large", false)
+        get() = prefs.getBoolean("$key.large", target == LiveTarget.DRIVE)
         set(value) = prefs.edit().putBoolean("$key.large", value).apply()
 
     /** Sobe quando a pasta é esvaziada para o próximo evento: cópias de rodadas antigas não valem mais. */

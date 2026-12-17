@@ -180,6 +180,14 @@ internal fun MainActivity.editLive(target: LiveTarget) {
         setPadding(0, dp(4), 0, dp(4))
     }
     if (target == LiveTarget.DRIVE) PhotoStore.makeFolder(target.folder)
+    // O nome do evento é o mesmo da moldura/impressão e vira o nome da pasta no Drive.
+    val event = android.widget.EditText(this).apply {
+        hint = "Nome do evento (ex.: Benza no P10)"
+        setText(printFrame.title)
+        setSingleLine()
+        setTextColor(Palette.TEXT)
+        setHintTextColor(Palette.TEXT3)
+    }
     val skip = Switch(this).apply {
         text = "Pular as separadas pela seleção automática (tremidas, olhos fechados, repetidas)"
         isChecked = settings.skipRejected
@@ -191,6 +199,11 @@ internal fun MainActivity.editLive(target: LiveTarget) {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(8), dp(20), dp(4))
         addView(auto)
+        if (target == LiveTarget.DRIVE) {
+            addView(ui.text("Evento (pasta no Drive)", 13f, Palette.TEXT, bold = true))
+            addView(event)
+            addView(label("Todas as fotos do evento ficam numa pasta só: /revela/<nome do evento>. Trocou o nome, as próximas vão para a pasta nova. Sem nome, a pasta é a data do dia.", 12f, MUTED).apply { setPadding(0, 0, 0, dp(10)) })
+        }
         addView(ui.text("Quais fotos", 13f, Palette.TEXT, bold = true))
         addView(group)
         addView(skip)
@@ -198,7 +211,6 @@ internal fun MainActivity.editLive(target: LiveTarget) {
         addView(ui.text("Como funciona", 13f, Palette.TEXT, bold = true), ui.wrap(14))
         liveSteps(target).forEachIndexed { i, step -> addView(ui.text("${i + 1}.  $step", 13f, Palette.TEXT2), ui.wrap(6)) }
         addView(label(
-            (if (target == LiveTarget.DRIVE) "Cada sessão vira uma subpasta com o nome dela. " else "") +
             "As fotos vão em JPEG de ${if (target.canSendLarge && settings.large) "até 4096" else "3000"} px no lado maior, com o seu preset, edições e recorte, sem a sua marca d'água, e com nomes únicos " +
                 "(sessão, data e número). Esconder uma foto tira ela da pasta; mudar o preset refaz a cópia com o mesmo nome.",
             12f, MUTED,
@@ -216,6 +228,7 @@ internal fun MainActivity.editLive(target: LiveTarget) {
             settings.auto = auto.isChecked
             settings.skipRejected = skip.isChecked
             settings.large = large.isChecked
+            if (target == LiveTarget.DRIVE) printFrame.title = event.text.toString()
             val wanted = shoot.photos.filter { settings.wants(it) }
             // Fotos que saíram da seleção (escondidas, sem ♥…) saem da pasta.
             shoot.photos.filter { settings.copy(it) != null && !settings.wants(it) }.forEach { removeLive(target, it) }
@@ -245,7 +258,7 @@ internal fun MainActivity.liveSteps(target: LiveTarget): List<String> = when (ta
         "Se o Uploader não estiver disponível para Android, suba a pasta pelo site da Banlek no Chrome (Álbuns › enviar fotos).",
     )
     LiveTarget.DRIVE -> listOf(
-        "Já configurado para o seu DriveSync: as fotos vão para ${target.path} (memória interna), a pasta ligada a /revela no Drive. Cada sessão entra como uma subpasta com o nome dela.",
+        "Já configurado para o seu DriveSync: as fotos vão para ${target.path} (memória interna), a pasta ligada a /revela no Drive, numa pasta só por evento, com o nome do evento.",
         "Se for montar em outro tablet: no DriveSync, Synced folders › par de pastas com [Internal storage]/DCIM/revela/drive e /revela no Drive.",
         "Recomendado: método Upload only (só enviar). Em Two-way, apagar uma foto no tablet (ou esvaziar a pasta) também apaga no Drive.",
         "Nos ajustes do DriveSync, ligue o envio instantâneo (instant upload). Se for usar 4G no evento, permita sincronizar pelos dados móveis.",

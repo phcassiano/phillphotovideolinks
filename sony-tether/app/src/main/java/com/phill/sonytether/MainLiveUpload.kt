@@ -184,7 +184,7 @@ internal fun MainActivity.exportLive(target: LiveTarget, list: List<SessionPhoto
                 val out = if (w == edited.width && h == edited.height) edited else Bitmap.createScaledBitmap(edited, w, h, true).also { edited.recycle() }
                 // A cópia antiga sai (na pasta ao vivo, o nome igual substitui a foto na plataforma).
                 old?.let { PhotoStore.delete(this, it.uri) }
-                val uri = PhotoStore.saveJpeg(this, target.folderFor(s.folder), FotopExport.fileName(s.name, s.created, photo.number), out, if (large) 93 else FotopExport.QUALITY)
+                val uri = PhotoStore.saveJpeg(this, target.folderFor(printFrame.title), FotopExport.fileName(s.name, s.created, photo.number), out, if (large) 93 else FotopExport.QUALITY)
                 out.recycle()
                 if (uri != null && !photo.deleted) {
                     photo.uploads[target.id] = LiveCopy(uri, look.signature, round)
@@ -210,7 +210,7 @@ internal fun MainActivity.exportLive(target: LiveTarget, list: List<SessionPhoto
             updatePrintButtons()
             if (announce) {
                 setStatus(
-                    if (failed == 0) "${target.title}: $done foto(s) na pasta ${target.path}${if (target == LiveTarget.DRIVE) " › ${s.folder}" else ""}."
+                    if (failed == 0) "${target.title}: $done foto(s) na pasta ${target.path}${if (target == LiveTarget.DRIVE) " › ${LiveTarget.eventFolder(printFrame.title)}" else ""}."
                     else "${target.title}: $done na pasta, $failed com problema (veja o Diagnóstico).",
                 )
             }

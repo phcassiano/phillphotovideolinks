@@ -684,7 +684,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         shot.driveKey = key
         val old = shot.drive
         shot.drive = null
-        val folder = LiveTarget.DRIVE.folderFor(session.folder)
+        val folder = LiveTarget.DRIVE.folderFor(printFrame.title)
         val name = "${shot.name.substringBeforeLast('.')}.jpg"
         worker.execute {
             old?.let { PhotoStore.delete(this, it) }
@@ -992,7 +992,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 setOnCheckedChangeListener { _, on -> driveCopy = on }
             })
             addView(ui.text(
-                "Vai a foto com o filtro escolhido (e na moldura, se ligado) para ${LiveTarget.DRIVE.path} › ${session.folder}, a pasta que o DriveSync liga a /revela no Drive. " +
+                "Vai a foto com o filtro escolhido (e na moldura, se ligado) para ${LiveTarget.DRIVE.path} › ${LiveTarget.eventFolder(printFrame.title)}: uma pasta por evento, com o nome do evento da Impressão (sem nome, a data do dia). " +
                     "Recomendado no DriveSync: Upload only; em Two-way, apagar uma foto na Cabine também apaga no Drive. " +
                     "Precisa de internet: com o roteador do tablet ligado, use o 4G do próprio tablet.",
                 12f, Palette.TEXT3,

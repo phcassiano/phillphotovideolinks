@@ -13,9 +13,17 @@ import org.robolectric.annotation.Config
 class LiveTargetTest {
     @Test
     fun driveGetsOneSubfolderPerSession() {
-        assertEquals("/DCIM/revela/drive/Benza no P10 2026-12-06", LiveTarget.DRIVE.folderFor("Benza no P10 2026-12-06"))
+        assertEquals("/DCIM/revela/drive/Benza no P10", LiveTarget.DRIVE.folderFor("Benza no P10"))
+        assertEquals("/DCIM/revela/drive/Show 10 12", LiveTarget.DRIVE.folderFor("Show 10/12"))
         assertEquals("DCIM › revela › drive", LiveTarget.DRIVE.path)
         assertTrue(LiveTarget.DRIVE.canSendLarge)
+    }
+
+    @Test
+    fun eventFolderNameIsSafe() {
+        assertEquals("Show 10 12", LiveTarget.eventFolder("  Show 10/12 "))
+        val day = java.util.Calendar.getInstance().apply { set(2026, 11, 17, 12, 0) }.timeInMillis
+        assertEquals("sem nome: a pasta do dia", "2026-12-17", LiveTarget.eventFolder("", day))
     }
 
     @Test
@@ -42,6 +50,7 @@ class LiveTargetTest {
         val drive = LiveSettings(context, LiveTarget.DRIVE)
         assertTrue("com o DriveSync, toda foto nova vai para o Drive", drive.auto)
         assertFalse("inclusive as separadas pela seleção", drive.skipRejected)
+        assertTrue("em alta resolução", drive.large)
         assertFalse(LiveSettings(context, LiveTarget.FOTOP).auto)
         drive.auto = false
         assertFalse("a escolha do fotógrafo vale", LiveSettings(context, LiveTarget.DRIVE).auto)
