@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       recognition_base_url:
-        description: "URL HTTPS do backend de reconhecimento (opcional; vazio = só modo simulado)"
+        description: "URL HTTPS do backend de reconhecimento (vazio = https://cardex-br-api.vercel.app)"
         required: false
         type: string
   push:
@@ -16,6 +16,20 @@ permissions:
   contents: read
 
 jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cardex-br/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
   build:
     runs-on: ubuntu-latest
     defaults:
@@ -39,8 +53,12 @@ jobs:
 
       - name: Gerar APKs
         env:
-          URL: ${{ inputs.recognition_base_url }}
-        run: ./gradlew --no-configuration-cache :app:assembleDebug :app:assembleRelease -PcardexRecognitionBaseUrl="$URL"
+          URL: ${{ inputs.recognition_base_url || 'https://cardex-br-api.vercel.app' }}
+          # Opcional: segredo do repositório com o mesmo valor de CARDEX_APP_TOKEN no Vercel.
+          TOKEN: ${{ secrets.CARDEX_CLIENT_TOKEN }}
+        run: >
+          ./gradlew --no-configuration-cache :app:assembleDebug :app:assembleRelease
+          -PcardexRecognitionBaseUrl="$URL" -PcardexRecognitionClientToken="$TOKEN"
 
       - uses: actions/upload-artifact@v4
         with:

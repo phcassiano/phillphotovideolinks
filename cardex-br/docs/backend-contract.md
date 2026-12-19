@@ -57,7 +57,15 @@ Qualquer status ≠ 2xx vira "erro do servidor", exceto quando o corpo traz um c
 { "error": "multiple_vehicles", "message": "..." }   // ou "no_vehicle"
 ```
 
-Timeouts do cliente: conexão 10 s, leitura 30 s, chamada total 45 s.
+Quando há `message` e status HTTP, o app mostra a mensagem (o servidor deve escrevê-la em pt-BR).
+Códigos usados pelo backend de referência (`backend/`): `missing_image` 400, `unauthorized` 401,
+`image_too_large` 413, `unsupported_image` 415, `refused` 422, `upstream_error`/`bad_model_output` 502,
+`not_configured`/`busy` 503, `upstream_timeout` 504.
+
+Cabeçalho opcional `X-CarDex-Client`: se o servidor exigir, o app envia o valor de
+`cardex.recognitionClientToken`.
+
+Timeouts do cliente: conexão 10 s, leitura 60 s, chamada total 70 s.
 
 ## Obrigações do servidor (privacidade/LGPD)
 

@@ -18,6 +18,12 @@ val recognitionBaseUrl: String =
     (findProperty("cardexRecognitionBaseUrl") as String?)
         ?: localProps.getProperty("cardex.recognitionBaseUrl")
         ?: ""
+// Token opcional exigido pelo backend (CARDEX_APP_TOKEN no Vercel). Não é segredo
+// forte — fica dentro do APK — só dificulta uso casual do endpoint por terceiros.
+val recognitionClientToken: String =
+    (findProperty("cardexRecognitionClientToken") as String?)
+        ?: localProps.getProperty("cardex.recognitionClientToken")
+        ?: ""
 
 android {
     namespace = "br.cardex.app"
@@ -33,6 +39,7 @@ android {
         versionName = "0.1.0-mvp"
 
         buildConfigField("String", "RECOGNITION_BASE_URL", "\"$recognitionBaseUrl\"")
+        buildConfigField("String", "RECOGNITION_CLIENT_TOKEN", "\"$recognitionClientToken\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -31,7 +31,11 @@ class AppContainer(context: Context) {
 
     private val remoteProvider: RemoteVehicleRecognitionProvider? =
         BuildConfig.RECOGNITION_BASE_URL.takeIf { it.startsWith("https://") || (BuildConfig.DEBUG && it.startsWith("http://")) }
-            ?.let { RemoteVehicleRecognitionProvider(it, isOnline = ::isOnline) }
+            ?.let { RemoteVehicleRecognitionProvider(
+                baseUrl = it,
+                isOnline = ::isOnline,
+                client = RemoteVehicleRecognitionProvider.defaultClient(BuildConfig.RECOGNITION_CLIENT_TOKEN),
+            ) }
 
     val recognition = RecognitionService(settings, mockProvider, remoteProvider)
 

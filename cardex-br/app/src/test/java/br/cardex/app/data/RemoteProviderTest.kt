@@ -70,4 +70,26 @@ class RemoteProviderTest {
         server.enqueue(MockResponse.Builder().code(200).body("isto não é json").build())
         assertTrue(provider().recognize(image, "c") is RecognitionOutcome.ServerError)
     }
+
+    @Test fun `envia token do cliente e repassa mensagem do servidor`() = runTest {
+        server.enqueue(MockResponse.Builder().code(503).body(
+            """{"error":"not_configured","message":"Servidor sem credencial configurada."}"""
+        ).build())
+        val withToken = RemoteVehicleRecognitionProvider(
+            server.url("/").toString(), isOnline = { true },
+            client = RemoteVehicleRecognitionProvider.defaultClient("tok-123"),
+        )
+        assertEquals(
+            RecognitionOutcome.ServerError(503, "Servidor sem credencial configurada."),
+            withToken.recognize(image, "c"),
+        )
+        assertEquals("tok-123", server.takeRequest().headers[RemoteVehicleRecognitionProvider.CLIENT_TOKEN_HEADER])
+    }
+
+    @Test fun `sem token nenhum cabecalho extra`() = runTest {
+        server.enqueue(MockResponse.Builder().code(500).build())
+        RemoteVehicleRecognitionProvider(server.url("/").toString(), isOnline = { true },
+            client = RemoteVehicleRecognitionProvider.defaultClient()).recognize(image, "c")
+        assertEquals(null, server.takeRequest().headers[RemoteVehicleRecognitionProvider.CLIENT_TOKEN_HEADER])
+    }
 }

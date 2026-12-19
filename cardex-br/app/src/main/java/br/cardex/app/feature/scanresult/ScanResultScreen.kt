@@ -343,7 +343,11 @@ private fun OutcomeError(outcome: RecognitionOutcome, onScanAgain: () -> Unit, o
         )
         is RecognitionOutcome.ServerError -> Triple(
             Icons.Outlined.Error, "Erro no servidor",
-            "O serviço de reconhecimento falhou" + (outcome.code?.let { " (código $it)" } ?: "") + ". Tente novamente mais tarde.",
+            // Mensagens do nosso backend já vêm em pt-BR; erros de rede crus não são exibidos.
+            outcome.message?.takeIf { outcome.code != null && it.isNotBlank() }
+                ?.let { "$it (código ${outcome.code})" }
+                ?: ("O serviço de reconhecimento falhou" + (outcome.code?.let { " (código $it)" } ?: "") +
+                    ". Tente novamente mais tarde."),
         )
         RecognitionOutcome.NotConfigured -> Triple(
             Icons.Outlined.Settings, "Reconhecimento na nuvem indisponível",

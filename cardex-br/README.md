@@ -43,10 +43,13 @@ cd cardex-br
 Crie/edite `cardex-br/local.properties` (não versionado):
 
 ```properties
-cardex.recognitionBaseUrl=https://seu-backend.exemplo.com.br
+cardex.recognitionBaseUrl=https://cardex-br-api.vercel.app
+# opcional: mesmo valor de CARDEX_APP_TOKEN no Vercel
+cardex.recognitionClientToken=...
 ```
 
-ou passe `-PcardexRecognitionBaseUrl=https://...` no Gradle. Depois, no app: **Perfil → Configurações →
+ou passe `-PcardexRecognitionBaseUrl=https://...` / `-PcardexRecognitionClientToken=...` no Gradle.
+O backend pronto (Vercel + Claude) está em [`backend/`](backend/README.md). Depois, no app: **Perfil → Configurações →
 ativar "Permitir envio da imagem ao servidor" → escolher "Servidor CarDex"**. O contrato está em
 [`docs/backend-contract.md`](docs/backend-contract.md). Nenhuma chave de API fica no app.
 
@@ -131,7 +134,10 @@ sucesso, baixa confiança, nenhum veículo, vários veículos, sem internet, tim
 
 - A detecção de placas é heurística (OCR + formato). Placas muito pequenas, inclinadas ou sujas podem
   escapar. O texto avisa o usuário, mas um detector de placas dedicado deve ser avaliado.
-- O modo simulado não "vê" o carro: o resultado vem do hash da imagem.
+- O modo simulado não "vê" o carro: o resultado vem do hash da imagem. O modo "Servidor CarDex"
+  usa o backend em `backend/`, que identifica o carro de verdade com o Claude.
+- O token `X-CarDex-Client` fica dentro do APK: dificulta uso casual do endpoint, mas não é
+  autenticação. Defina limite de gastos na sua conta da Anthropic.
 - Valores são ilustrativos. Uma fonte licenciada deve ser plugada via `VehicleValuation`.
 - A política de privacidade é um rascunho: revise com assessoria jurídica e preencha controlador/DPO.
 - O app é só local: não há contas, ranking ou sincronização.

@@ -85,11 +85,24 @@ class RemoteVehicleRecognitionProvider(
     }
 
     companion object {
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        const val CLIENT_TOKEN_HEADER = "X-CarDex-Client"
+
+        /**
+         * A identificação por IA leva alguns segundos (às vezes ~30 s), então a leitura
+         * tem folga. [clientToken] vazio = nenhum cabeçalho extra.
+         */
+        fun defaultClient(clientToken: String = ""): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(70, TimeUnit.SECONDS)
+            .apply {
+                if (clientToken.isNotBlank()) {
+                    addInterceptor { chain ->
+                        chain.proceed(chain.request().newBuilder().header(CLIENT_TOKEN_HEADER, clientToken).build())
+                    }
+                }
+            }
             .build()
     }
 }
