@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone original: cantos de visor (amarelo faixa) + silhueta genérica de carro (ciano farol). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group>
+        <path android:strokeColor="#FFC629" android:strokeWidth="4" android:strokeLineCap="round" android:fillColor="#00000000"
+            android:pathData="M30,42 L30,32 L40,32 M68,32 L78,32 L78,42 M78,66 L78,76 L68,76 M40,76 L30,76 L30,66" />
+        <path android:fillColor="#34D1C4"
+            android:pathData="M36,62 L36,56 C36,54 37,53 39,52.5 L44,51.5 L48.5,45.5 C49.3,44.5 50.4,44 51.7,44 L60,44 C61.4,44 62.6,44.7 63.4,45.8 L67,51.5 L70,52.3 C71.4,52.7 72,53.8 72,55.2 L72,62 Z" />
+        <path android:fillColor="#101318" android:pathData="M50.5,47 L49,51 L56,51 L56,47 Z M58,47 L58,51 L64,51 L61.8,47.6 C61.5,47.2 61.1,47 60.6,47 Z" />
+        <path android:fillColor="#FFC629" android:pathData="M44,62 m-4.5,0 a4.5,4.5 0,1 1,9 0 a4.5,4.5 0,1 1,-9 0 M64,62 m-4.5,0 a4.5,4.5 0,1 1,9 0 a4.5,4.5 0,1 1,-9 0" />
+    </group>
+</vector>
