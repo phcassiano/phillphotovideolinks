@@ -198,7 +198,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private lateinit var statusText: TextView
     private lateinit var counter: TextView
     private lateinit var bottomBar: LinearLayout
-    private val cards = ArrayList<Pair<CabineFilters.Filter, FrameLayout>>()
+    private val cards = ArrayList<Pair<CabineFilters.Filter, LinearLayout>>()
     private lateinit var filterRow: LinearLayout
 
     /** Presets do Lightroom importados na cabine (.xmp, .lrtemplate, .dng ou .zip com vários). */
@@ -376,7 +376,8 @@ class CabineActivity : Activity(), CameraSession.Listener {
             setPadding(dp(16), 0, dp(8), 0)
         }
         buildCards()
-        fun action(icon: Int, name: String, color: Int = Palette.GOLD, onClick: () -> Unit) = ui.tile(icon, name, onClick = onClick).apply {
+        // Ícones claros e neutros como no Lightroom; o dourado fica só no "Baixar no celular".
+        fun action(icon: Int, name: String, color: Int = Palette.TEXT, onClick: () -> Unit) = ui.tile(icon, name, onClick = onClick).apply {
             contentDescription = name
             textSize = 12.5f
             compoundDrawablePadding = dp(4)
@@ -406,8 +407,12 @@ class CabineActivity : Activity(), CameraSession.Listener {
         bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(26), 0, dp(18))
-            background = ui.gradient(GradientDrawable.Orientation.BOTTOM_TOP, 0xF2000000.toInt(), 0x00000000)
+            setPadding(0, dp(14), 0, dp(14))
+            // Painel de baixo liso, com um fio em cima, como a faixa de presets do Lightroom.
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                android.graphics.drawable.ColorDrawable(Palette.STROKE),
+                android.graphics.drawable.ColorDrawable(Palette.PANEL),
+            )).apply { setLayerInset(1, 0, 1, 0, 0) }
             addView(HorizontalScrollView(this@CabineActivity).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(filterRow)
@@ -442,24 +447,26 @@ class CabineActivity : Activity(), CameraSession.Listener {
         filterRow.removeAllViews()
         cards.clear()
         for (f in filters) {
+            // Como os presets do Lightroom: a miniatura e, embaixo dela, o nome.
             val image = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(Palette.CARD)
+                clipToOutline = true
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                background = ui.rounded(Palette.CARD, 6)
+                foreground = ui.rounded(Color.TRANSPARENT, 6, Color.TRANSPARENT, 2)
             }
-            val label = ui.text(f.name, 14f, Color.WHITE, bold = true).apply {
+            val label = ui.text(f.name, 13f, Palette.TEXT2).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                setBackgroundColor(0x99000000.toInt())
+                setPadding(dp(4), dp(8), dp(4), 0)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            val card = FrameLayout(this).apply {
-                addView(image, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(label, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-                clipToOutline = true
-                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-                background = ui.rounded(Palette.CARD, 14)
-                foreground = ui.rounded(Color.TRANSPARENT, 14, Color.TRANSPARENT, 4)
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                contentDescription = "Filtro ${f.name}"
+                addView(image, LinearLayout.LayoutParams(MATCH_PARENT, dp(104)))
+                addView(label, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                background = ui.ripple(null, 6)
                 setOnClickListener { choose(f) }
             }
             cards += f to card
@@ -501,8 +508,12 @@ class CabineActivity : Activity(), CameraSession.Listener {
         val chosen = current?.filter?.id
         for ((f, card) in cards) {
             val on = f.id == chosen
-            card.foreground = ui.rounded(Color.TRANSPARENT, 14, if (on) Palette.GOLD else Color.TRANSPARENT, 4)
-            card.animate().scaleX(if (on) 1.06f else 1f).scaleY(if (on) 1.06f else 1f).setDuration(150).start()
+            // Escolhido: contorno branco na miniatura e o nome em branco (como no Lightroom).
+            (card.getChildAt(0) as ImageView).foreground = ui.rounded(Color.TRANSPARENT, 6, if (on) Color.WHITE else Color.TRANSPARENT, 2)
+            (card.getChildAt(1) as android.widget.TextView).apply {
+                setTextColor(if (on) Palette.TEXT else Palette.TEXT2)
+                typeface = if (on) ui.medium else android.graphics.Typeface.DEFAULT
+            }
         }
     }
 

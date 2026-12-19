@@ -319,7 +319,7 @@ class CabineScreenshotTest {
             .apply { isAccessible = true }.invoke(activity, 8, android.app.Activity.RESULT_OK, result)
         settle()
         @Suppress("UNCHECKED_CAST")
-        val list = cards.get(activity) as List<Pair<CabineFilters.Filter, android.widget.FrameLayout>>
+        val list = cards.get(activity) as List<Pair<CabineFilters.Filter, android.widget.LinearLayout>>
         org.junit.Assert.assertEquals(CabineFilters.ALL.size + 1, list.size)
         val (noir, card) = list.last()
         org.junit.Assert.assertEquals("Noir do Phill", noir.name)
