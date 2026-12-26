@@ -125,6 +125,21 @@ class HomeActivity : Activity() {
         fun remember(context: Context, mode: Mode) =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, mode.key).apply()
 
+        private var cameraOwner: java.lang.ref.WeakReference<Activity>? = null
+
+        /**
+         * Só um modo fala com a câmera por vez: abrir o Revela fecha a Cabine (e vice-versa), senão
+         * as duas telas ficam disputando o cabo e a câmera recusa os comandos.
+         */
+        fun takeCamera(activity: Activity) {
+            val previous = cameraOwner?.get()
+            cameraOwner = java.lang.ref.WeakReference(activity)
+            if (previous != null && previous !== activity && !previous.isFinishing && !previous.isDestroyed) {
+                DiagLog.add("modo ${activity.javaClass.simpleName} assumiu a câmera; fechando ${previous.javaClass.simpleName}")
+                previous.finish()
+            }
+        }
+
         /** "Trocar de modo", nos Ajustes de cada modo: volta para a tela de escolha. */
         fun switchMode(from: Activity) {
             from.startActivity(Intent(from, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

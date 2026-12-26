@@ -230,6 +230,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DiagLog.install(applicationContext)
+        HomeActivity.takeCamera(this)
         usb = getSystemService(Context.USB_SERVICE) as UsbManager
         license = LicenseManager(this)
         printFrame = PrintFrame(this)
@@ -266,6 +267,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         unregisterReceiver(usbReceiver)
         main.removeCallbacks(reconnect)
         camera?.shutdown()
+        camera = null
         worker.shutdown()
         viewer.shutdown()
         links.stop()
@@ -1199,7 +1201,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     }
 
     private fun tryReconnect() {
-        if (camera != null) return
+        if (camera != null || isFinishing || isDestroyed) return
         val device = findCamera()
         when {
             device == null -> scheduleReconnect(RETRY_MS)
@@ -1213,7 +1215,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     }
 
     private fun open(device: UsbDevice) {
-        if (camera != null) return
+        if (camera != null || isFinishing || isDestroyed) return
         main.removeCallbacks(reconnect)
         if (!license.state().active) {
             setStatus(false, "Assinatura inativa: toque na engrenagem e insira a chave")
@@ -1247,6 +1249,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     override fun onConnected(model: String) = setStatus(true, "$model conectada")
 
     override fun onShot(target: ShotTarget, data: ByteArray, original: Uri?) {
+        if (isDestroyed) return
         // RAW sozinho não serve para a cabine (a prévia é pequena); RAW+JPEG usa o JPEG.
         // O par (RAW ou JPEG) de uma foto que acabou de ser apagada também vai embora.
         if (target.number == deletedNumber) {
@@ -1271,7 +1274,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
     }
 
     override fun onDisconnected(session: CameraSession, reason: String?) {
-        if (session !== camera) return
+        if (session !== camera || isFinishing || isDestroyed) return
         camera = null
         setStatus(false, if (reason != null) "Câmera desconectada: tentando de novo…" else "Câmera desconectada")
         scheduleReconnect(RETRY_MS)

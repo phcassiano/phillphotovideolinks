@@ -50,6 +50,14 @@ class CameraSession(
         var reason: String? = null
         var camera: CameraDriver? = null
         try {
+            // Uma sessão por vez no cabo: a anterior (de outra tela ou de antes) solta a câmera primeiro.
+            val previous = synchronized(LOCK) { active.also { active = this } }
+            if (previous != null && previous !== this && previous.isAlive) {
+                DiagLog.add("encerrando a sessão anterior antes de conectar")
+                previous.shutdown()
+                previous.join(5000)
+            }
+            if (!running) return
             DiagLog.describe(device)
             DiagLog.add("usando a interface #${iface.id} (classe ${iface.interfaceClass})")
             camera = Cameras.create(device.vendorId, PtpUsb(connection, iface))
@@ -62,6 +70,7 @@ class CameraSession(
             if (running) reason = e.message ?: e.javaClass.simpleName
             DiagLog.add("sessão encerrada: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
+            synchronized(LOCK) { if (active === this) active = null }
             if (camera != null) camera.close() else runCatching { connection.close() }
             main.post { listener.onDisconnected(this, reason) }
         }
@@ -97,6 +106,7 @@ class CameraSession(
             for (shot in camera.poll()) {
                 if (!running) break
                 val to = target(shot.name)
+                if (!running) break
                 DiagLog.add("foto ${shot.name} → ${to.name}, ${shot.data.size} bytes")
                 val uri = PhotoStore.saveOriginal(context, to.session.folder, to.name, shot.data)
                 ui { listener.onShot(to, shot.data, uri) }
@@ -109,6 +119,8 @@ class CameraSession(
     }
 
     private companion object {
+        val LOCK = Any()
+        var active: CameraSession? = null
         const val CONNECT_ATTEMPTS = 3
         const val POLL_MS = 400L
         const val BATTERY_MS = 60_000L

@@ -246,6 +246,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DiagLog.install(applicationContext)
+        HomeActivity.takeCamera(this)
         usb = getSystemService(Context.USB_SERVICE) as UsbManager
         library = PresetLibrary(this)
         sessions = SessionStore(this)
@@ -327,7 +328,9 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         main.removeCallbacks(reconnect)
         main.removeCallbacks(alertTick)
         runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(networkWatch) }
+        // Sem câmera e sem reconexão: o aviso de desconexão que chega depois não religa esta tela.
         camera?.shutdown()
+        camera = null
         server?.stop()
         ftp?.stop()
         presetStrip.shutdown()
@@ -374,7 +377,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
      * liga de novo, conecta sozinho (pedindo autorização uma vez, se o Android exigir).
      */
     internal fun tryReconnect() {
-        if (camera != null) return
+        if (camera != null || isFinishing || isDestroyed) return
         val device = findCamera()
         when {
             device == null -> scheduleReconnect(RETRY_MIN_MS)
@@ -396,7 +399,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     }
 
     internal fun open(device: UsbDevice) {
-        if (camera != null) return
+        if (camera != null || isFinishing || isDestroyed) return
         main.removeCallbacks(reconnect)
         if (!requireLicense(quiet = true)) {
             setStatus("Assinatura vencida: a câmera não foi conectada. Toque em Assinatura para inserir uma chave.")
@@ -454,6 +457,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     }
 
     override fun onShot(target: ShotTarget, data: ByteArray, original: Uri?) {
+        if (isDestroyed) return
         // Média móvel do tamanho das fotos, para estimar quantas ainda cabem no tablet.
         photoBytes = (photoBytes * 3 + data.size) / 4
         refreshAlerts()
@@ -486,7 +490,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     }
 
     override fun onDisconnected(session: CameraSession, reason: String?) {
-        if (session !== camera) return
+        if (session !== camera || isFinishing || isDestroyed) return
         camera = null
         cameraBattery = null
         refreshAlerts()
@@ -581,6 +585,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         val look = lookFor(photo)
         val s = shoot
         setStatus(if (look.preset != null) "Aplicando preset em ${photo.name}…" else "Abrindo ${photo.name}…")
+        if (processor.isShutdown) return
         processor.execute {
             val needsJpeg = look.needsJpeg(photo.name)
             val result = Darkroom.develop(this, s.folder, photo.name, data, look, replacing = if (needsJpeg) photo.edited else null)

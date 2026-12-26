@@ -205,7 +205,18 @@ class PtpUsb(private val port: UsbPort) {
             if (n <= 0) break
             drained += n
         }
-        DiagLog.add("recuperar: reset=$reset halt(out)=$haltOut halt(in)=$haltIn descartados=$drained bytes, status=${deviceStatus()}")
+        var status = deviceStatus()
+        DiagLog.add("recuperar: reset=$reset halt(out)=$haltOut halt(in)=$haltIn descartados=$drained bytes, status=$status")
+        // Ocupada (ainda fechando a conexão anterior): espera ela ficar pronta em vez de mandar
+        // comandos que ela recusa e só falham depois de 5 s.
+        if (status == BUSY) {
+            val start = SystemClock.elapsedRealtime()
+            while (status == BUSY && SystemClock.elapsedRealtime() - start < BUSY_WAIT_MS) {
+                Thread.sleep(300)
+                status = deviceStatus()
+            }
+            DiagLog.add("câmera ocupada: esperou ${SystemClock.elapsedRealtime() - start} ms, status=$status")
+        }
     }
 
     /**
@@ -385,6 +396,8 @@ class PtpUsb(private val port: UsbPort) {
         /** Leituras periódicas (Sony, Canon, Nikon): quando dão certo, ficam fora do registro. */
         val QUIET = setOf(0x9209, 0x9116, 0x90C7, 0x941C)
         const val REQ_DEVICE_RESET = 0x66
+        const val BUSY = "0x2019"
+        const val BUSY_WAIT_MS = 8000L
         const val REQ_GET_DEVICE_STATUS = 0x67
         val EMPTY = ByteArray(0)
     }

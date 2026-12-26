@@ -20,6 +20,9 @@ class PtpUsbTest {
         val queue = ArrayDeque(reads.toList())
         val commands = ArrayList<Int>()
         var haltsCleared = 0
+        /** Respostas do pedido de status (0x67), em ordem; vazio = não responde. */
+        val statuses = ArrayDeque<Int>()
+        var statusAsked = 0
         override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
             if (queue.isEmpty()) return -1
             val next = queue.removeFirst() ?: return -1
@@ -35,7 +38,13 @@ class PtpUsbTest {
         override fun readEvent(buffer: ByteArray, timeoutMs: Int) = -1
         override fun clearHaltIn() = 0.also { haltsCleared++ }
         override fun clearHaltOut() = 0
-        override fun classRequest(requestType: Int, request: Int, buffer: ByteArray?, length: Int) = 0
+        override fun classRequest(requestType: Int, request: Int, buffer: ByteArray?, length: Int): Int {
+            if (request != 0x67 || buffer == null) return 0
+            statusAsked++
+            val code = statuses.removeFirstOrNull() ?: return 0
+            ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN).putShort(4).putShort(code.toShort())
+            return 4
+        }
         override fun close() {}
     }
 
@@ -74,5 +83,15 @@ class PtpUsbTest {
         val port = FakePort(*arrayOfNulls<ByteArray>(100))
         val error = runCatching { PtpUsb(port).transaction(0x9209) }.exceptionOrNull()
         assertTrue(error is PtpException)
+    }
+
+    @Test
+    fun recoverWaitsWhileTheCameraIsBusy() {
+        // Log da A7R III: depois de uma queda a câmera responde "ocupada" (0x2019) por alguns segundos.
+        val port = FakePort()
+        port.statuses.addAll(listOf(0x2019, 0x2019, 0x2019, 0x2001))
+        PtpUsb(port).recover()
+        assertEquals(4, port.statusAsked) // esperou até ficar pronta, sem mandar comando nenhum
+        assertTrue(port.commands.isEmpty())
     }
 }
