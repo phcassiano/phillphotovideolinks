@@ -58,12 +58,12 @@
             android:exported="false"
             android:launchMode="singleTask" />
 
-        <!-- Revela Auto: o celular no tripé fotografa quando alguém cruza a linha. Paisagem ou
-             retrato fixos (escolha nos ajustes), para a prévia não girar no meio da prova. -->
+        <!-- Revela Auto: o celular no tripé fotografa quando alguém cruza a linha. Em pé (padrão:
+             a maioria das fotos de atleta é vertical) ou deitado, fixos (escolha nos ajustes), para a prévia não girar no meio da prova. -->
         <activity
             android:name=".auto.AutoActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:screenOrientation="landscape" />
+            android:screenOrientation="portrait" />
     </application>
 </manifest>

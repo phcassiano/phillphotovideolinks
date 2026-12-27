@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
-import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -24,6 +23,7 @@ import android.os.SystemClock
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import android.view.SurfaceHolder
 import com.phill.sonytether.DiagLog
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -154,20 +154,30 @@ class AutoCamera(context: Context, private val listener: Listener) {
         }.sortedBy { it.equivalentMm }
     }.getOrDefault(emptyList())
 
-    /** Abre a câmera [id]; [displayDegrees] é a rotação da tela (0, 90, 180, 270). */
-    @SuppressLint("MissingPermission")
-    fun open(id: String, texture: SurfaceTexture, displayDegrees: Int) {
-        closed = false
+    /** Lê o que a câmera [id] sabe fazer e escolhe os tamanhos, sem abrir. */
+    fun prepare(id: String): Capabilities? {
         val c = runCatching { manager.getCameraCharacteristics(id) }.getOrElse {
             listener.onError("Não consegui ler a câmera $id: ${it.message}")
-            return
+            return null
         }
-        val newCaps = capabilities(id, c)
-        caps = newCaps
         activeArray = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-        rotation = (newCaps.sensorOrientation - displayDegrees + 360) % 360
-        texture.setDefaultBufferSize(newCaps.previewSize.width, newCaps.previewSize.height)
-        previewSurface = Surface(texture)
+        return capabilities(id, c).also { caps = it }
+    }
+
+    /** Giro (horário) que deixa a imagem da câmera de pé, com a tela em [displayDegrees]. */
+    fun uprightRotation(displayDegrees: Int) = ((caps?.sensorOrientation ?: 90) - displayDegrees + 360) % 360
+
+    /**
+     * Abre a câmera preparada em [prepare]. A prévia vai para a [surface] de um SurfaceView (já
+     * no tamanho da prévia): o próprio Android a deixa de pé, em pé ou deitado.
+     */
+    @SuppressLint("MissingPermission")
+    fun open(surface: Surface, displayDegrees: Int) {
+        closed = false
+        val newCaps = caps ?: return
+        val id = newCaps.id
+        rotation = uprightRotation(displayDegrees)
+        previewSurface = surface
         analysisReader = ImageReader.newInstance(newCaps.analysisSize.width, newCaps.analysisSize.height, ImageFormat.YUV_420_888, 3).apply {
             setOnImageAvailableListener({ onAnalysisImage(it) }, analysis)
         }
@@ -417,7 +427,6 @@ class AutoCamera(context: Context, private val listener: Listener) {
             device = null
             analysisReader?.close()
             jpegReader?.close()
-            previewSurface?.release()
             analysisReader = null
             jpegReader = null
             previewSurface = null
@@ -437,7 +446,7 @@ class AutoCamera(context: Context, private val listener: Listener) {
         val jpegs = map.getOutputSizes(ImageFormat.JPEG).orEmpty().toList()
         val jpeg = pickLargest(jpegs.filter { isFourThree(it) }) ?: pickLargest(jpegs)!!
         val ratio = jpeg.width.toFloat() / jpeg.height
-        val previews = map.getOutputSizes(SurfaceTexture::class.java).orEmpty().toList()
+        val previews = map.getOutputSizes(SurfaceHolder::class.java).orEmpty().toList()
         val preview = pickLargest(previews.filter { sameRatio(it, ratio) && it.width <= 1920 && it.height <= 1440 })
             ?: pickLargest(previews.filter { it.width <= 1920 && it.height <= 1080 }) ?: previews.first()
         val yuvs = map.getOutputSizes(ImageFormat.YUV_420_888).orEmpty().toList()

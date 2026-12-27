@@ -11,9 +11,6 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Matrix
-import android.graphics.RectF
-import android.graphics.SurfaceTexture
 import android.hardware.camera2.CaptureRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -30,7 +27,8 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.Surface
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -99,9 +97,11 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     @Volatile private var detector = Detector.PERSON
     @Volatile private var person: PersonDetector? = null
     private val motion = MotionDetector()
-    private var texture: SurfaceTexture? = null
+    private var surfaceReady = false
+    private var surfaceSize: android.util.Size? = null
+    private var waitingForSurface = false
 
-    private lateinit var textureView: TextureView
+    private lateinit var surfaceView: SurfaceView
     private lateinit var preview: AspectFrame
     private lateinit var lineView: AutoOverlay
     private lateinit var statePill: TextView
@@ -137,7 +137,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         super.onCreate(savedInstanceState)
         DiagLog.install(this)
         HomeActivity.takeCamera(this)
-        requestedOrientation = if (prefs.getBoolean("portrait", false)) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        requestedOrientation = if (prefs.getBoolean("portrait", true)) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         license = LicenseManager(this)
         Thread { runCatching { license.sync() } }.start()
@@ -254,7 +254,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private fun openCamera() {
         if (camera != null || isFinishing || isDestroyed) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
-        val surface = texture ?: return
+        if (!surfaceReady) return
         val cam = AutoCamera(this, this)
         val lenses = cam.lenses()
         if (lenses.isEmpty()) {
@@ -264,10 +264,26 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         }
         val id = prefs.getString("lens", null)?.takeIf { want -> lenses.any { it.id == want } }
             ?: lenses.firstOrNull { it.equivalentMm in 20..35 }?.id ?: lenses.first().id
+        val k = cam.prepare(id) ?: return cam.release()
         loadControls(cam.controls)
         camera = cam
         motion.reset()
-        cam.open(id, surface, displayDegrees())
+        // A área da prévia com a proporção da imagem já de pé (em pé: 3:4; deitado: 4:3).
+        val p = k.previewSize
+        preview.aspect = if (cam.uprightRotation(displayDegrees()) % 180 == 90) p.height.toFloat() / p.width else p.width.toFloat() / p.height
+        preview.requestLayout()
+        if (surfaceSize == p) startCamera()
+        else {
+            waitingForSurface = true
+            surfaceView.holder.setFixedSize(p.width, p.height)
+        }
+    }
+
+    /** A superfície da prévia já está no tamanho certo: abre de verdade. */
+    private fun startCamera() {
+        waitingForSurface = false
+        val cam = camera ?: return
+        cam.open(surfaceView.holder.surface, displayDegrees())
     }
 
     @Suppress("DEPRECATION")
@@ -282,11 +298,6 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         main.post {
             if (isDestroyed) return@post
             this.caps = caps
-            val upright = camera?.rotation ?: 0
-            val p = caps.previewSize
-            preview.aspect = if (upright % 180 == 90) p.height.toFloat() / p.width else p.width.toFloat() / p.height
-            preview.requestLayout()
-            preview.post { configureTransform() }
             hideBanner()
             DiagLog.add(
                 "auto: câmera pronta. manual=${caps.manualSensor} iso=${caps.isoRange} zoom=${caps.zoomRange} " +
@@ -309,30 +320,6 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             main.postDelayed({ if (!isFinishing) openCamera() }, 3000)
             updateState()
         }
-    }
-
-    /** Ajuste da prévia para ficar de pé e do tamanho da área (o mesmo do Camera2Basic). */
-    private fun configureTransform() {
-        val caps = caps ?: return
-        val w = textureView.width.toFloat()
-        val h = textureView.height.toFloat()
-        if (w == 0f || h == 0f) return
-        @Suppress("DEPRECATION") val rotation = windowManager.defaultDisplay.rotation
-        val matrix = Matrix()
-        val view = RectF(0f, 0f, w, h)
-        val buffer = RectF(0f, 0f, caps.previewSize.height.toFloat(), caps.previewSize.width.toFloat())
-        val cx = view.centerX()
-        val cy = view.centerY()
-        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
-            buffer.offset(cx - buffer.centerX(), cy - buffer.centerY())
-            matrix.setRectToRect(view, buffer, Matrix.ScaleToFit.FILL)
-            val scale = max(h / caps.previewSize.height, w / caps.previewSize.width)
-            matrix.postScale(scale, scale, cx, cy)
-            matrix.postRotate(90f * (rotation - 2), cx, cy)
-        } else if (rotation == Surface.ROTATION_180) {
-            matrix.postRotate(180f, cx, cy)
-        }
-        textureView.setTransform(matrix)
     }
 
     override fun onFrame(frame: AutoCamera.Frame) {
@@ -648,31 +635,48 @@ class AutoActivity : Activity(), AutoCamera.Listener {
 
     private fun dp(v: Int) = ui.dp(v)
 
+    private val portrait get() = prefs.getBoolean("portrait", true)
+
+    /** Em pé (o normal para atleta) ou deitado. Recria a tela, que volta desarmada. */
+    private fun rotate() {
+        if (engine.armed) {
+            Toast.makeText(this, "Desarme para girar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val next = !portrait
+        prefs.edit().putBoolean("portrait", next).apply()
+        requestedOrientation = if (next) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    }
+
     private fun buildUi() {
-        textureView = TextureView(this).apply {
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) {
-                    texture = s
+        surfaceView = SurfaceView(this).apply {
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(h: SurfaceHolder) {
+                    surfaceReady = true
                     openCamera()
                 }
 
-                override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) = configureTransform()
-                override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
-                    texture = null
-                    camera?.close()
-                    camera = null
-                    return true
+                override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, height: Int) {
+                    surfaceSize = android.util.Size(w, height)
+                    val p = camera?.caps?.previewSize
+                    if (waitingForSurface && p != null && p.width == w && p.height == height) startCamera()
                 }
 
-                override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
-            }
+                override fun surfaceDestroyed(h: SurfaceHolder) {
+                    surfaceReady = false
+                    surfaceSize = null
+                    camera?.close()
+                    camera = null
+                }
+            })
         }
         lineView = AutoOverlay(this).apply {
             settings = engine.settings
             onChange = { saveSettings(it) }
         }
         preview = AspectFrame(this).apply {
-            addView(textureView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            aspect = if (portrait) 3f / 4f else 4f / 3f
+            addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(lineView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         statePill = ui.text("", 12f, Palette.TEXT, bold = true).apply { setPadding(dp(12), dp(5), dp(12), dp(5)); letterSpacing = 0.06f }
@@ -699,6 +703,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             background = ui.rounded(0x99000000.toInt(), 18)
             addView(sideButton(R.drawable.ic_directions_run, "Perfil") { chooseProfile() })
             addView(sideButton(R.drawable.ic_crop, "Linha") { setEditing(!lineView.editing) })
+            addView(sideButton(R.drawable.ic_screen_rotation, if (portrait) "Deitar" else "Em pé") { rotate() })
             addView(sideButton(R.drawable.ic_tune, "Disparo") { showTriggerSettings() })
             addView(sideButton(R.drawable.ic_photo_camera, "Câmera") { showCameraSettings() })
             addView(sideButton(R.drawable.ic_upload_file, "Envios") { showUploadSettings() })
@@ -732,12 +737,23 @@ class AutoActivity : Activity(), AutoCamera.Listener {
                 updateState()
             }
         }
+        // Em pé, a tela é estreita: ARMAR em cima e o modo teste embaixo.
         bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            addView(testChip)
-            addView(armButton, LinearLayout.LayoutParams(dp(220), dp(64)).apply { marginStart = dp(14); marginEnd = dp(14) })
-            addView(manualButton)
+            if (portrait) {
+                addView(armButton, LinearLayout.LayoutParams(dp(220), dp(64)))
+                addView(LinearLayout(this@AutoActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    addView(testChip)
+                    addView(manualButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+            } else {
+                addView(testChip)
+                addView(armButton, LinearLayout.LayoutParams(dp(220), dp(64)).apply { marginStart = dp(14); marginEnd = dp(14) })
+                addView(manualButton)
+            }
         }
         bannerText = ui.text("", 14f, Palette.TEXT, bold = true)
         banner = LinearLayout(this).apply {
@@ -769,7 +785,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
             addView(top, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { topMargin = dp(10); marginStart = dp(10); marginEnd = dp(110) })
             addView(side, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(10) })
-            addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(18) })
+            addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(18); if (portrait) marginEnd = dp(96) })
             addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { topMargin = dp(86); marginStart = dp(16); marginEnd = dp(110) })
             // No meio, em cima: as pontas da linha e os cantos da zona ficam livres para arrastar.
             addView(editBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { topMargin = dp(100); marginStart = dp(16); marginEnd = dp(110) })
@@ -902,14 +918,6 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             slider(100, (s.cooldownMs / 100).toInt(), { "Pausa entre disparos: ${"%.1f".format(Locale.US, it / 10f)} s" }) { s = s.copy(cooldownMs = it * 100L) }
             slider(119, s.maxPerMinute - 1, { "Máximo por minuto: ${it + 1} fotos" }) { s = s.copy(maxPerMinute = it + 1) }
             slider(99, (s.maxPerSession / 100 - 1).coerceAtLeast(0), { "Máximo na sessão: ${(it + 1) * 100} fotos" }) { s = s.copy(maxPerSession = (it + 1) * 100) }
-            heading("Celular")
-            choice(listOf("Deitado (paisagem)", "Em pé (retrato)"), if (prefs.getBoolean("portrait", false)) 1 else 0) { i ->
-                val portrait = i == 1
-                if (portrait != prefs.getBoolean("portrait", false)) {
-                    prefs.edit().putBoolean("portrait", portrait).apply()
-                    requestedOrientation = if (portrait) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                }
-            }
         }, onClose = { saveSettings(s) })
     }
 

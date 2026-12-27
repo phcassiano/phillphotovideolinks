@@ -38,6 +38,7 @@ class AutoScreenshotTest {
     fun screens() {
         val dir = System.getProperty("screenshots")?.let(::File)
         assumeTrue(dir != null)
+        org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("auto", android.content.Context.MODE_PRIVATE).edit().putBoolean("portrait", false).commit()
         val activity = Robolectric.buildActivity(AutoActivity::class.java).setup().get()
         val root = activity.window.decorView
         val line = field(activity, "lineView") as AutoOverlay
@@ -56,5 +57,17 @@ class AutoScreenshotTest {
 
         val home = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
         save(home.window.decorView, File(dir, "auto-0-inicio.png"))
+    }
+
+    /** Em pé, o padrão: a maioria das fotos de atleta é vertical. */
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun portrait() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        val activity = Robolectric.buildActivity(AutoActivity::class.java).setup().get()
+        val line = field(activity, "lineView") as AutoOverlay
+        line.boxes = listOf(Box(0.3f, 0.25f, 0.48f, 0.8f, 0.88f) to 7)
+        save(activity.window.decorView, File(dir, "auto-4-em-pe.png"))
     }
 }

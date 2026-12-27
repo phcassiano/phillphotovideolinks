@@ -17,7 +17,9 @@ nuvem.
 
 ## Como usar
 
-1. Na tela inicial, toque em **Revela Auto** e libere a câmera quando o Android pedir.
+1. Na tela inicial, toque em **Revela Auto** e libere a câmera quando o Android pedir. Ele abre
+   **em pé**, porque a maioria das fotos de atleta é vertical. O botão **Deitar** (ou **Em pé**) no
+   menu lateral gira a tela; com o Auto armado, ele não gira.
 2. **Perfil:** escolha corrida, chegada/pódio, crossfit ou beach tennis. O perfil monta a linha, o
    sentido, a rajada e a pausa entre disparos.
 3. **Linha:** arraste as pontas A e B, ou a linha inteira. Os cantos tracejados mudam a zona; fora
