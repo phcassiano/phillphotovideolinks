@@ -78,6 +78,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
         var drive: Uri? = null
         var driveKey: String? = null
 
+        /** Já entrou na fila da Banlek (vai uma vez, com o filtro que o convidado deixou). */
+        var banlekQueued = false
+
         /** Outros arquivos desta foto: o RAW (no RAW+JPEG) e a página montada para imprimir. */
         val extras = ArrayList<Uri>()
 
@@ -147,6 +150,9 @@ class CabineActivity : Activity(), CameraSession.Listener {
         }
 
     /** Com o DriveSync no tablet, a cópia no Drive já começa ligada. */
+    /** Envio direto para o álbum da Banlek (o mesmo do modo fotógrafo: um álbum por evento). */
+    private val banlek by lazy { com.phill.sonytether.banlek.BanlekUploader.get(this) }
+
     private val driveSyncInstalled by lazy { LiveTarget.DRIVE.packageName?.let { packageManager.getLaunchIntentForPackage(it) } != null }
 
     /** Chave do arquivo salvo: o filtro e, com a moldura, o "+moldura" (são arquivos diferentes). */
@@ -261,6 +267,17 @@ class CabineActivity : Activity(), CameraSession.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) immersive()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Saindo da Cabine: a foto da tela também vai para a Banlek (as anteriores já foram ao passar).
+        if (::session.isInitialized && banlek.settings.ready) current?.let { sendToBanlek(it) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        banlek.kick()
     }
 
     override fun onDestroy() {
@@ -546,7 +563,8 @@ class CabineActivity : Activity(), CameraSession.Listener {
      */
     private fun leave(shot: Shot?) {
         shot ?: return
-        if ((!allFilters || driveCopy) && (shot.saved == null || shot.savedFilter != saveKey(shot.filter, framedMode))) save(shot, announce = false)
+        if (banlek.settings.ready && !shot.banlekQueued) sendToBanlek(shot)
+        else if ((!allFilters || driveCopy) && (shot.saved == null || shot.savedFilter != saveKey(shot.filter, framedMode))) save(shot, announce = false)
         shot.preview = null
         shot.thumbs.clear()
         shot.rendered.clear()
@@ -690,6 +708,24 @@ class CabineActivity : Activity(), CameraSession.Listener {
             }
         }
     }
+
+    /**
+     * Banlek: a foto vai quando o convidado passa para a próxima (ou ao sair da Cabine), já com o
+     * filtro e a moldura que ficaram, para o álbum do FTP do app da Banlek. Uma vez só.
+     */
+    private fun sendToBanlek(shot: Shot) {
+        if (shot.deleted || shot.banlekQueued) return
+        shot.banlekQueued = true
+        save(shot, announce = false) { uri ->
+            if (uri == null || shot.deleted) {
+                shot.banlekQueued = false
+                return@save
+            }
+            banlek.enqueue("cabine/${session.id}/${shot.number}", banlekName(shot), uri)
+        }
+    }
+
+    private fun banlekName(shot: Shot) = FotopExport.fileName(session.name, session.created, shot.number)
 
     /** Copia o arquivo salvo para a pasta do Drive, trocando a cópia anterior desta foto (mesmo nome). */
     private fun toDrive(shot: Shot, key: String, bytes: () -> ByteArray?) {
@@ -878,6 +914,11 @@ class CabineActivity : Activity(), CameraSession.Listener {
 
     private fun delete(shot: Shot) {
         shot.deleted = true
+        if (shot.banlekQueued) {
+            val album = banlek.settings.album
+            val name = banlekName(shot)
+            worker.execute { banlek.queue.cancel(album, name) }
+        }
         deletedNumber = shot.number
         if (shot.saved != null) savedCount = maxOf(0, savedCount - 1)
         val files = (listOfNotNull(shot.original, shot.saved, shot.drive) + shot.allSaved.values + shot.extras).distinct()
@@ -1011,6 +1052,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 12f, Palette.TEXT3,
             ), ui.wrap(6))
             addView(ui.row(R.drawable.ic_upload_file, "Abrir o DriveSync", onClick = close { openAutosync() }), ui.matchWidth(48, 8))
+            addBanlekSettings(this)
             addView(ui.cardTitle(R.drawable.ic_print, "Impressão").apply { setPadding(0, dp(20), 0, dp(6)) })
             addView(title)
             addView(android.widget.Switch(this@CabineActivity).apply {
@@ -1283,6 +1325,53 @@ class CabineActivity : Activity(), CameraSession.Listener {
     private fun Intent.usbDevice(): UsbDevice? =
         if (Build.VERSION.SDK_INT >= 33) getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
         else @Suppress("DEPRECATION") getParcelableExtra(UsbManager.EXTRA_DEVICE)
+
+    /** Ajustes da Banlek na engrenagem: ligar, nome do álbum, testar e o resumo da fila. */
+    private fun addBanlekSettings(column: LinearLayout) {
+        val st = banlek.settings
+        column.addView(ui.cardTitle(R.drawable.ic_upload_file, "Banlek").apply { setPadding(0, dp(20), 0, dp(6)) })
+        val album = android.widget.EditText(this).apply {
+            hint = "Nome do álbum na Banlek (ex.: Benza no P10)"
+            setText(st.album)
+            setSingleLine()
+            setTextColor(Palette.TEXT)
+            setHintTextColor(Palette.TEXT3)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) { st.album = s?.toString().orEmpty() }
+            })
+        }
+        val toggle = android.widget.Switch(this).apply {
+            text = "Mandar cada foto para o álbum da Banlek"
+            isChecked = st.enabled
+            setTextColor(Palette.TEXT)
+            setOnCheckedChangeListener { view, on ->
+                if (on && album.text.isBlank()) {
+                    view.isChecked = false
+                    Toast.makeText(this@CabineActivity, "Escreva o nome do álbum primeiro.", Toast.LENGTH_LONG).show()
+                    return@setOnCheckedChangeListener
+                }
+                st.enabled = on
+                if (on) banlek.kick()
+            }
+        }
+        column.addView(toggle)
+        column.addView(album)
+        val c = banlek.queue.counts()
+        val waiting = (c[com.phill.sonytether.banlek.BanlekState.WAITING] ?: 0) + (c[com.phill.sonytether.banlek.BanlekState.RETRY] ?: 0)
+        column.addView(ui.text(
+            "Vai a foto com o filtro (e a moldura) que o convidado deixou, quando ele passa para a próxima ou você sai da Cabine. " +
+                "No app da Banlek: álbum › Camera Connection › By Wi-Fi (FTP) › Use this destination, e deixe o app aberto. A câmera fica no cabo, na Cabine. " +
+                "Fila: ${c[com.phill.sonytether.banlek.BanlekState.SENT] ?: 0} enviadas, $waiting esperando, ${c[com.phill.sonytether.banlek.BanlekState.FAILED] ?: 0} com erro.",
+            12f, Palette.TEXT3,
+        ), ui.wrap(6))
+        column.addView(ui.row(R.drawable.ic_wifi, "Testar a conexão com o FTP da Banlek") {
+            banlek.test { ok, message ->
+                main.post { if (!isDestroyed) Toast.makeText(this, if (ok) "Banlek OK: $message" else message, Toast.LENGTH_LONG).show() }
+            }
+        }, ui.matchWidth(48, 8))
+    }
 
     private companion object {
         const val ACTION_USB_PERMISSION = "com.phill.sonytether.cabine.USB_PERMISSION"

@@ -226,6 +226,26 @@ class CabineScreenshotTest {
         org.junit.Assert.assertNotNull("a cópia existe", field("drive"))
     }
 
+    @Test
+    fun banlekGetsThePhotoWhenTheGuestMovesOn() {
+        androidx_context().getSharedPreferences("banlek", android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", true).putString("album", "Benza no P10").apply()
+        val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF4F7AE0.toInt()) }
+        val data = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        val activity = Robolectric.buildActivity(CabineActivity::class.java).setup().get()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+        val session = ShootSession("t", "Cabine", "t", 0)
+        activity.onShot(ShotTarget(session, 1, "Cabine_001.jpg"), data, null)
+        settle()
+        val history = CabineActivity::class.java.getDeclaredField("history").apply { isAccessible = true }.get(activity) as List<*>
+        fun queued(i: Int) = history[i]!!.let { s -> s.javaClass.getDeclaredField("banlekQueued").apply { isAccessible = true }.get(s) as Boolean }
+        org.junit.Assert.assertFalse("o convidado ainda está escolhendo o filtro", queued(0))
+        activity.onShot(ShotTarget(session, 2, "Cabine_002.jpg"), data, null)
+        settle()
+        org.junit.Assert.assertTrue("passou para a próxima: a primeira vai para a Banlek", queued(0))
+        org.junit.Assert.assertFalse(queued(1))
+    }
+
     /** Passar entre as fotos: setas, arrastar com o dedo, foto nova pula para o fim, apagar mostra a vizinha. */
     @Test
     fun browsePhotos() {

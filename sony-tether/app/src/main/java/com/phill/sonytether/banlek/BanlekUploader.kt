@@ -50,12 +50,13 @@ class BanlekSettings(context: Context) {
  * crescente (com variação aleatória); erro definitivo fica para o fotógrafo resolver.
  */
 class BanlekUploader(
-    context: Context,
+    private val context: Context,
     val queue: BanlekQueue = BanlekQueue(context),
     val settings: BanlekSettings = BanlekSettings(context),
     /** Lê a foto pronta. Nos testes, de memória. */
     private val read: (Uri) -> ByteArray? = { PhotoStore.readBytes(context.applicationContext, it) },
 ) {
+    private val app: Context get() = context.applicationContext
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "banlek").apply { isDaemon = true } }
     private var wake: ScheduledFuture<*>? = null
 
@@ -166,8 +167,10 @@ class BanlekUploader(
         private var shared: BanlekUploader? = null
 
         /** Um só por processo: duas telas nunca mandam a mesma fila ao mesmo tempo. */
-        fun get(context: Context): BanlekUploader =
-            shared ?: synchronized(this) { shared ?: BanlekUploader(context.applicationContext).also { shared = it } }
+        fun get(context: Context): BanlekUploader = synchronized(this) {
+            val app = context.applicationContext
+            shared?.takeIf { it.app === app } ?: BanlekUploader(app).also { shared = it }
+        }
 
         /** 2 s, 4 s, 8 s… até 5 min, com ±20% de variação para não bater todos juntos. */
         fun backoffMs(attempt: Int, random: Random = Random.Default): Long {
