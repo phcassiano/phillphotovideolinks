@@ -13,10 +13,24 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 56
-        versionName = "0.25.0-beta"
-        // Tablets Android são ARM: as bibliotecas nativas do detector de rostos só para eles.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 57
+        versionName = "0.25.1-beta"
+    }
+
+    // Um APK por processador: cada um leva só as bibliotecas nativas do ML Kit (rostos e pose)
+    // do seu tipo. arm64-v8a: tablets e celulares atuais; armeabi-v7a: aparelhos ARM antigos de 32 bits.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
+
+    // Bibliotecas nativas comprimidas dentro do APK (o Android extrai na instalação): download menor.
+    packaging {
+        jniLibs { useLegacyPackaging = true }
     }
 
     // A chave de assinatura fica FORA do repositório (quem tem a chave consegue publicar
