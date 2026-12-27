@@ -74,6 +74,25 @@ internal fun MainActivity.liveLine(target: LiveTarget): String {
         if (failed > 0) append(" · $failed com problema")
         if (stale > 0) append(" · $stale com o visual antigo")
         if (settings.auto && alerts.any { it.key == "internet" }) append(" · sem internet")
+        if (target == LiveTarget.BANLEK && banlek.settings.enabled) append(" · ${banlekLine()}")
+    }
+}
+
+/** "álbum X: 3 na fila, 1 enviando, 12 enviadas, 1 com erro" (o envio direto pelo FTP da Banlek). */
+internal fun MainActivity.banlekLine(): String {
+    val st = banlek.settings
+    if (st.album.isBlank()) return "FTP: escolha o álbum"
+    val c = banlek.queue.counts()
+    fun n(vararg states: com.phill.sonytether.banlek.BanlekState) = states.sumOf { c[it] ?: 0 }
+    val waiting = n(com.phill.sonytether.banlek.BanlekState.WAITING, com.phill.sonytether.banlek.BanlekState.RETRY)
+    val errors = n(com.phill.sonytether.banlek.BanlekState.FAILED)
+    return buildString {
+        append("álbum ${st.album}")
+        if (st.paused) append(" (pausado)")
+        append(": ${n(com.phill.sonytether.banlek.BanlekState.SENT)} enviadas")
+        if (waiting > 0) append(", $waiting na fila")
+        if (n(com.phill.sonytether.banlek.BanlekState.SENDING) > 0) append(", enviando")
+        if (errors > 0) append(", $errors com erro")
     }
 }
 
@@ -143,6 +162,11 @@ internal fun MainActivity.autoUpload(photo: SessionPhoto) {
 
 internal fun MainActivity.removeLive(target: LiveTarget, photo: SessionPhoto) {
     val copy = photo.uploads.remove(target.id) ?: return
+    if (target == LiveTarget.BANLEK) {
+        val name = FotopExport.fileName(shoot.name, shoot.created, photo.number)
+        val album = banlek.settings.album
+        processor.execute { banlek.queue.cancel(album, name) }
+    }
     processor.execute { PhotoStore.delete(this, copy.uri) }
     sessions.save(shoot)
     updatePrintButtons()
@@ -184,8 +208,12 @@ internal fun MainActivity.exportLive(target: LiveTarget, list: List<SessionPhoto
                 val out = if (w == edited.width && h == edited.height) edited else Bitmap.createScaledBitmap(edited, w, h, true).also { edited.recycle() }
                 // A cópia antiga sai (na pasta ao vivo, o nome igual substitui a foto na plataforma).
                 old?.let { PhotoStore.delete(this, it.uri) }
-                val uri = PhotoStore.saveJpeg(this, target.folderFor(printFrame.title), FotopExport.fileName(s.name, s.created, photo.number), out, if (large) 93 else FotopExport.QUALITY)
+                val name = FotopExport.fileName(s.name, s.created, photo.number)
+                // O mesmo JPEG final vai para a pasta e, na Banlek, para a fila do FTP (sem reler o arquivo).
+                val jpeg = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, if (large) 93 else FotopExport.QUALITY, it) }.toByteArray()
+                val uri = PhotoStore.saveJpegBytes(this, target.folderFor(printFrame.title), name, jpeg)
                 out.recycle()
+                if (uri != null && target == LiveTarget.BANLEK && !photo.deleted) banlek.enqueue("${s.id}/${photo.number}", name, uri, jpeg)
                 if (uri != null && !photo.deleted) {
                     photo.uploads[target.id] = LiveCopy(uri, look.signature, round)
                     done++

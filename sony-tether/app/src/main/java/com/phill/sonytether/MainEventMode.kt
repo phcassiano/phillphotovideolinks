@@ -3,6 +3,8 @@ package com.phill.sonytether
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import com.phill.sonytether.banlek.BanlekSettings
+import com.phill.sonytether.banlek.BanlekState
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -194,11 +196,58 @@ internal fun MainActivity.editLive(target: LiveTarget) {
         setTextColor(Palette.TEXT)
         setPadding(0, dp(10), 0, dp(4))
     }
+    val ftpSettings = banlek.settings
+    val ftp = Switch(this).apply {
+        text = "Mandar cada foto pronta direto para o álbum da Banlek (FTP do app da Banlek, neste tablet)"
+        isChecked = ftpSettings.enabled
+        setTextColor(Palette.TEXT)
+        setPadding(0, dp(4), 0, dp(6))
+    }
+    fun field(hint: String, value: String, number: Boolean = false) = android.widget.EditText(this).apply {
+        this.hint = hint
+        setText(value)
+        setSingleLine()
+        if (number) inputType = InputType.TYPE_CLASS_NUMBER
+        setTextColor(Palette.TEXT)
+        setHintTextColor(Palette.TEXT3)
+    }
+    val album = field("Nome do álbum na Banlek (ex.: Benza no P10)", ftpSettings.album)
+    val host = field("Endereço do FTP", ftpSettings.host)
+    val port = field("Porta", ftpSettings.port.toString(), number = true)
     lateinit var dialog: AlertDialog
     val column = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(8), dp(20), dp(4))
         addView(auto)
+        if (target == LiveTarget.BANLEK) {
+            addView(ui.text("Direto para o álbum", 13f, Palette.TEXT, bold = true), ui.wrap(6))
+            addView(ftp)
+            addView(album)
+            addView(label("Este nome é só para você ver para onde vão as fotos: o álbum de verdade é o que está em \"Use this destination\" no app da Banlek. Trocou o álbum lá, troque aqui também: as que estavam na fila do outro álbum ficam paradas, sem misturar.", 12f, MUTED).apply { setPadding(0, 0, 0, dp(6)) })
+            addView(LinearLayout(this@editLive).apply {
+                addView(host, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
+                addView(port, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+            })
+            addView(ui.row(R.drawable.ic_wifi, "Testar a conexão com o FTP da Banlek", chevron = false) {
+                ftpSettings.host = host.text.toString()
+                ftpSettings.port = port.text.toString().toIntOrNull() ?: BanlekSettings.DEFAULT_PORT
+                Toast.makeText(this@editLive, "Testando ${ftpSettings.host}:${ftpSettings.port}…", Toast.LENGTH_SHORT).show()
+                banlek.test { ok, message ->
+                    main.post {
+                        if (isDestroyed) return@post
+                        AlertDialog.Builder(this@editLive)
+                            .setTitle(if (ok) "FTP da Banlek respondeu" else "FTP da Banlek não respondeu")
+                            .setMessage(if (ok) "$message As fotos vão para o álbum escolhido em \"Use this destination\" no app da Banlek." else "$message\n\nNo app da Banlek: abra o álbum › Camera Connection › By Wi-Fi (FTP) e toque em \"Use this destination\". Deixe o app da Banlek aberto em segundo plano.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }, ui.matchWidth(48, 8))
+            addView(ui.row(R.drawable.ic_upload_file, "Ver a fila da Banlek", chevron = true) {
+                dialog.dismiss()
+                showBanlekQueue()
+            }, ui.matchWidth(48, 8))
+        }
         if (target == LiveTarget.DRIVE) {
             addView(ui.text("Evento (pasta no Drive)", 13f, Palette.TEXT, bold = true))
             addView(event)
@@ -233,6 +282,7 @@ internal fun MainActivity.editLive(target: LiveTarget) {
             settings.skipRejected = skip.isChecked
             settings.large = large.isChecked
             if (target == LiveTarget.DRIVE) printFrame.title = event.text.toString()
+            if (target == LiveTarget.BANLEK && !saveBanlekFtp(ftp.isChecked, album.text.toString(), host.text.toString(), port.text.toString())) return@setPositiveButton
             val wanted = shoot.photos.filter { settings.wants(it) }
             // Fotos que saíram da seleção (escondidas, sem ♥…) saem da pasta.
             shoot.photos.filter { settings.copy(it) != null && !settings.wants(it) }.forEach { removeLive(target, it) }
@@ -256,10 +306,10 @@ internal fun MainActivity.liveSteps(target: LiveTarget): List<String> = when (ta
         "Deixe o tablet com internet (Wi-Fi do local ou 4G). Sem o app, dá para subir a pasta pelo site, no Chrome.",
     )
     LiveTarget.BANLEK -> listOf(
-        "O Revela continua com a câmera: não ligue a câmera no app da Banlek ao mesmo tempo (os dois disputam o cabo).",
-        "Ligue \"Enviar na hora\" aqui. Cada foto pronta (preset, sem as rejeitadas) vai para a pasta ${target.path}.",
-        "No computador, o Banlek Uploader (Mac) vigia uma pasta e sobe para o álbum: dá para usar copiando essa pasta. No Android a Banlek ainda não diz que vigia pasta.",
-        "Teste abaixo se o app da Banlek no tablet recebe fotos pelo Compartilhar, e para qual álbum elas vão. O resultado fica no Diagnóstico.",
+        "No app da Banlek: abra (ou crie) o álbum › Camera Connection › By Wi-Fi (FTP), escolha a pasta e toque em \"Use this destination\". Deixe o app da Banlek aberto em segundo plano.",
+        "Não ligue a câmera no app da Banlek: ela fica no Revela (os dois disputariam o cabo).",
+        "Aqui: ligue \"Enviar na hora\" e \"Direto para o álbum\", e escreva o nome do álbum. Toque em Testar a conexão.",
+        "Cada foto pronta (preset, edição, sem as rejeitadas) entra na fila e vai pelo FTP para o app da Banlek, que sobe para o álbum. Sem internet, a fila espera e manda depois, sem duplicar.",
     )
     LiveTarget.DRIVE -> listOf(
         "Já configurado para o seu DriveSync: as fotos vão para ${target.path} (memória interna), a pasta ligada a /revela no Drive, numa pasta só por evento, com o nome do evento.",
@@ -335,4 +385,65 @@ internal fun MainActivity.testBanlekShare() {
         DiagLog.add("Banlek: o app recusou o compartilhar (${it.javaClass.simpleName})")
         Toast.makeText(this, "O app da Banlek recusou a foto. Detalhes no Diagnóstico.", Toast.LENGTH_LONG).show()
     }
+}
+
+/** Salva o envio direto pelo FTP da Banlek; false se faltar o nome do álbum (o diálogo não fecha nada). */
+internal fun MainActivity.saveBanlekFtp(on: Boolean, album: String, host: String, port: String): Boolean {
+    val st = banlek.settings
+    if (on && album.isBlank()) {
+        Toast.makeText(this, "Escreva o nome do álbum da Banlek para ligar o envio direto.", Toast.LENGTH_LONG).show()
+        return false
+    }
+    val changed = st.album.isNotBlank() && album.trim() != st.album
+    st.host = host
+    st.port = port.toIntOrNull() ?: BanlekSettings.DEFAULT_PORT
+    st.album = album
+    st.enabled = on
+    if (!on) return true
+    val held = banlek.queue.heldForOtherAlbums(st.album)
+    if (changed || held > 0) Toast.makeText(
+        this,
+        "Álbum: ${st.album}. Troque também em \"Use this destination\" no app da Banlek." + if (held > 0) " $held foto(s) de outro álbum ficam paradas na fila." else "",
+        Toast.LENGTH_LONG,
+    ).show()
+    // As cópias que já estão na pasta também entram na fila (o hash evita mandar duas vezes).
+    val s = shoot
+    live.getValue(LiveTarget.BANLEK).let { settings ->
+        s.photos.filter { !it.deleted && settings.wants(it) }.forEach { p ->
+            settings.copy(p)?.let { banlek.enqueue("${s.id}/${p.number}", FotopExport.fileName(s.name, s.created, p.number), it.uri) }
+        }
+    }
+    banlek.kick()
+    return true
+}
+
+/** A fila da Banlek: o que foi, o que falta, os erros, e as ações. */
+internal fun MainActivity.showBanlekQueue() {
+    val st = banlek.settings
+    val c = banlek.queue.counts()
+    val held = if (st.album.isNotBlank()) banlek.queue.heldForOtherAlbums(st.album) else 0
+    val text = buildString {
+        appendLine(if (st.enabled) "Álbum: ${st.album.ifBlank { "(escolha o álbum)" }}${if (st.paused) " · PAUSADO" else ""}" else "Envio direto desligado")
+        appendLine(BanlekState.values().filter { (c[it] ?: 0) > 0 }.joinToString(" · ") { "${it.label}: ${c[it]}" }.ifEmpty { "Fila vazia" })
+        if (held > 0) appendLine("$held de outro álbum, paradas até você voltar para ele.")
+        appendLine()
+        banlek.queue.recent(40).forEach { j ->
+            append("${j.name} · ${j.album} · ${j.state.label}")
+            if (j.state != BanlekState.SENT && j.lastError != null) append(" (${j.lastError})")
+            appendLine()
+        }
+    }
+    AlertDialog.Builder(this)
+        .setTitle("Fila da Banlek")
+        .setView(ScrollView(this).apply {
+            addView(label(text, 12f, Palette.TEXT2).apply { setTextIsSelectable(true); setPadding(dp(20), dp(8), dp(20), dp(8)) })
+        })
+        .setPositiveButton("Tentar de novo os com erro") { _, _ -> processor.execute { banlek.queue.retryFailed(); banlek.kick() } }
+        .setNeutralButton(if (st.paused) "Retomar" else "Pausar") { _, _ ->
+            st.paused = !st.paused
+            if (!st.paused) banlek.kick()
+            updatePrintButtons()
+        }
+        .setNegativeButton("Limpar as enviadas") { _, _ -> processor.execute { banlek.queue.clearSent(); main.post { updatePrintButtons() } } }
+        .show()
 }

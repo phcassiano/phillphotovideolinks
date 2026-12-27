@@ -1,4 +1,4 @@
-# Revela + Banlek: spike de integração (Fase 0)
+# Revela + Banlek: spike de integração e envio direto
 
 Data: 27/12/2026. Só fontes públicas e APIs públicas do Android. Não houve engenharia reversa,
 captura de tráfego, login automatizado nem acessibilidade.
@@ -54,3 +54,45 @@ Envio automático pela Banlek fica desligado até haver evidência.
   fila persistente, idempotência por SHA-256 + álbum, backoff, pausa.
 - **Aceita, mas pede confirmação:** fila + envio assistido em lote ("Mandar 37 fotos para a Banlek").
 - **Não aceita:** fica a pasta (rota 4) e o pedido de parceria/API à Banlek.
+
+---
+
+## Resultado no tablet (27/12/2026) e rota escolhida
+
+- **Compartilhar (rota 2):** o app da Banlek recebe a foto, mas abre a criação de álbum e depois a tela de conexão da câmera. Pede ação manual em cada envio, então é **assistido, não automático**.
+- **FTP (rota 3):** em Album details › Camera Connection › By Wi-Fi (FTP), o app da Banlek abre um **servidor FTP no próprio tablet**:
+  - porta **2100**, usuário "Anyone, with any password";
+  - destino escolhido no próprio app (álbum + pasta › "Use this destination");
+  - a tela diz "Scan with a camera or **FTP-compatible mobile app**".
+  - Não há credencial secreta: o protocolo é público, com os dados que o app mostra ao fotógrafo.
+
+**Rota escolhida: FTP local da Banlek (127.0.0.1:2100).** A câmera continua no cabo, só no Revela. O app da Banlek nunca abre a câmera, então os dois não disputam o USB.
+
+```
+Câmera --cabo--> Revela (preset, seleção, sem rejeitadas) --> JPEG final --> fila (SQLite)
+       --> FTP 127.0.0.1:2100 --> app da Banlek --> álbum
+```
+
+Recomendado confirmar com o suporte da Banlek que esse uso por outro app é permitido, para não quebrar numa atualização.
+
+## Como usar
+
+1. No app da Banlek: crie ou abra o álbum › Camera Connection › By Wi-Fi (FTP) › escolha a pasta › **Use this destination**. Deixe o app aberto em segundo plano. Não ligue a câmera nele.
+2. No Revela: Upload ao vivo › Banlek:
+   - ligue **Enviar na hora** e **Direto para o álbum**;
+   - escreva o nome do álbum (o mesmo da Banlek);
+   - toque em **Testar a conexão**.
+3. Fotografe. Cada foto pronta entra na fila e sobe. O contador mostra enviadas, na fila e com erro. "Ver a fila da Banlek" mostra a fila e tem os botões tentar de novo, pausar/retomar e limpar as enviadas.
+
+Regras:
+- Só sobe o JPEG final, com o preset. Nunca o RAW, nem as rejeitadas, se "pular as separadas" estiver ligado (padrão).
+- Não duplica: o mesmo hash (SHA-256) ou o mesmo nome vão uma vez só por álbum. Depois de uma queda no meio do envio, o Revela confere o tamanho no servidor (SIZE) antes de mandar de novo.
+- Sem o app da Banlek no ar: a fila espera e tenta de novo, com espera crescente (2 s até 5 min, com variação aleatória). Sobrevive a fechar o app e reiniciar o tablet.
+- Trocar o nome do álbum: as fotos que estavam na fila do álbum anterior ficam paradas, sem ir para o novo.
+- Foto mudada de visual depois de enviada: não sobe de novo, para não duplicar no álbum.
+- O Diagnóstico registra o nome do arquivo e o resultado. Não há senha nem token para registrar.
+
+Limites conhecidos:
+- O Revela não sabe qual álbum está em "Use this destination". O nome digitado é só para você ver; manter os dois iguais é com você.
+- A Cabine ainda não manda para a Banlek. Só o modo fotógrafo.
+- O FTP é feito para câmeras. Se o app da Banlek ficar em segundo plano por muito tempo, o Android pode fechá-lo. Aí a fila espera até você reabrir o app.

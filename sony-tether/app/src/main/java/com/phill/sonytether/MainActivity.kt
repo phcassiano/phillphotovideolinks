@@ -96,6 +96,9 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     internal val liveFailed = LiveTarget.values().associateWith { java.util.concurrent.atomic.AtomicInteger() }
     internal lateinit var presetStrip: PresetStrip
     internal var camera: CameraSession? = null
+
+    /** Envio direto para o álbum da Banlek (FTP do app da Banlek no tablet). */
+    internal lateinit var banlek: com.phill.sonytether.banlek.BanlekUploader
     internal val main = Handler(Looper.getMainLooper())
 
     /** Decodificar, aplicar preset e salvar: uma foto por vez, fora da thread da tela. */
@@ -254,6 +257,9 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         printFrame = PrintFrame(this)
         sales = SalesSettings(this)
         live = LiveTarget.values().associateWith { LiveSettings(this, it) }
+        banlek = com.phill.sonytether.banlek.BanlekUploader.get(this)
+        banlek.onChange = { main.post { if (!isDestroyed) updatePrintButtons() } }
+        banlek.kick()
         brandSettings = BrandSettings(this)
         license = LicenseManager(this)
         filter = prefs().getInt(KEY_FILTER, 0).coerceIn(FILTERS.indices)
@@ -322,7 +328,14 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         super.onBackPressed()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Voltou do app da Banlek (talvez com o FTP ligado agora): tenta mandar a fila.
+        if (::banlek.isInitialized) banlek.kick()
+    }
+
     override fun onDestroy() {
+        if (banlek.onChange != null) banlek.onChange = null
         presentation?.stop()
         unregisterReceiver(usbReceiver)
         main.removeCallbacks(reconnect)
