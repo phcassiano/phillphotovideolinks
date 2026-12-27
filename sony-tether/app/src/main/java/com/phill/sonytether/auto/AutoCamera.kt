@@ -120,6 +120,9 @@ class AutoCamera(context: Context, private val listener: Listener) {
     private val analysis = Handler(analysisThread.looper)
 
     val controls = Controls()
+
+    /** Proporção da foto (lado maior ÷ menor): 16:9 sai 9:16 com o celular em pé; 4:3 sai 3:4. Vale no próximo [prepare]. */
+    var ratio = WIDE
     @Volatile var caps: Capabilities? = null
         private set
     private var device: CameraDevice? = null
@@ -444,7 +447,9 @@ class AutoCamera(context: Context, private val listener: Listener) {
         val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
         val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
         val jpegs = map.getOutputSizes(ImageFormat.JPEG).orEmpty().toList()
-        val jpeg = pickLargest(jpegs.filter { isFourThree(it) }) ?: pickLargest(jpegs)!!
+        val jpeg = pickLargest(jpegs.filter { sameRatio(it, ratio) })
+            ?: pickLargest(jpegs.filter { isFourThree(it) }) ?: pickLargest(jpegs)!!
+        if (!sameRatio(jpeg, ratio)) DiagLog.add("auto: o aparelho não tem foto na proporção pedida; usando ${jpeg.width}×${jpeg.height}")
         val ratio = jpeg.width.toFloat() / jpeg.height
         val previews = map.getOutputSizes(SurfaceHolder::class.java).orEmpty().toList()
         val preview = pickLargest(previews.filter { sameRatio(it, ratio) && it.width <= 1920 && it.height <= 1440 })
@@ -473,6 +478,11 @@ class AutoCamera(context: Context, private val listener: Listener) {
             previewSize = preview,
             analysisSize = analysis,
         )
+    }
+
+    companion object {
+        const val WIDE = 16f / 9f
+        const val CLASSIC = 4f / 3f
     }
 
     private fun pickLargest(sizes: List<Size>) = sizes.maxByOrNull { it.width.toLong() * it.height }

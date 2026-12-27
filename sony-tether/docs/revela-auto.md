@@ -86,7 +86,7 @@ O que o aparelho não permite aparece em vermelho na tela Câmera, com o motivo.
 | Balanço de branco | modos que o aparelho tem | só automático |
 | RAW/DNG | **não grava nesta versão**, mesmo em aparelho que suporta: deixa a rajada lenta e esquenta o celular. Só depois de testar por aparelho | — |
 
-As fotos saem em JPEG de qualidade 95, na resolução máxima em 4:3, com o giro certo.
+As fotos saem em JPEG de qualidade 95, com o giro certo, em **9:16** (16:9 com o celular deitado), na maior resolução que o aparelho tem nessa proporção. Em Câmera › Proporção da foto dá para trocar para 3:4, que usa o sensor inteiro e tem mais resolução.
 
 ## Fotos, sessão e envio
 

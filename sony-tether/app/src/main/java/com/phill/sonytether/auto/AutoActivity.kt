@@ -264,6 +264,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         }
         val id = prefs.getString("lens", null)?.takeIf { want -> lenses.any { it.id == want } }
             ?: lenses.firstOrNull { it.equivalentMm in 20..35 }?.id ?: lenses.first().id
+        cam.ratio = if (prefs.getBoolean("classicRatio", false)) AutoCamera.CLASSIC else AutoCamera.WIDE
         val k = cam.prepare(id) ?: return cam.release()
         loadControls(cam.controls)
         camera = cam
@@ -675,7 +676,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             onChange = { saveSettings(it) }
         }
         preview = AspectFrame(this).apply {
-            aspect = if (portrait) 3f / 4f else 4f / 3f
+            val r = if (prefs.getBoolean("classicRatio", false)) AutoCamera.CLASSIC else AutoCamera.WIDE
+            aspect = if (portrait) 1f / r else r
             addView(surfaceView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(lineView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
@@ -943,6 +945,19 @@ class AutoActivity : Activity(), AutoCamera.Listener {
                 }
             }
             if (lenses.size <= 1) note("O Android só mostra uma câmera traseira para outros apps neste aparelho; as outras lentes entram pelo zoom, se ele permitir.")
+            heading("Proporção da foto")
+            val classic = prefs.getBoolean("classicRatio", false)
+            choice(listOf(if (portrait) "9:16 (story, Reels, celular)" else "16:9", if (portrait) "3:4 (sensor inteiro)" else "4:3 (sensor inteiro)"), if (classic) 1 else 0) { i ->
+                if ((i == 1) != prefs.getBoolean("classicRatio", false)) {
+                    if (engine.armed) engine.disarm(SystemClock.elapsedRealtime())
+                    prefs.edit().putBoolean("classicRatio", i == 1).apply()
+                    camera?.close()
+                    camera = null
+                    caps = null
+                    main.postDelayed({ openCamera() }, 400)
+                }
+            }
+            note("9:16 corta em cima e embaixo do sensor (é o que o próprio celular faz no modo 16:9); 3:4 usa o sensor inteiro, com mais resolução.")
             heading("Zoom")
             val zr = k.zoomRange
             if (zr.upper <= zr.lower + 0.01f) note("Este aparelho não permite zoom para outros apps.", Palette.RED)
