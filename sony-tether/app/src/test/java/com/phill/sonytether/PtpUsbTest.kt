@@ -94,4 +94,29 @@ class PtpUsbTest {
         assertEquals(4, port.statusAsked) // esperou até ficar pronta, sem mandar comando nenhum
         assertTrue(port.commands.isEmpty())
     }
+
+    @Test
+    fun switchesToSmallReadsWhenThePhoneRefusesBigOnes() {
+        // Galaxy com Android 17: leitura de 256 KB recusada na hora; de 16 KB, funciona.
+        val answer = container(3, 0x2001, 1)
+        var big = 0
+        val port = object : UsbPort {
+            override fun read(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
+                if (length > 16 * 1024) { big++; return -1 }
+                System.arraycopy(answer, 0, buffer, offset, answer.size)
+                return answer.size
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int) = length
+            override val outPacketSize = 512
+            override val hasEvents = false
+            override fun readEvent(buffer: ByteArray, timeoutMs: Int) = -1
+            override fun clearHaltIn() = 0
+            override fun clearHaltOut() = 0
+            override fun classRequest(requestType: Int, request: Int, buffer: ByteArray?, length: Int) = 0
+            override fun close() {}
+        }
+        val r = PtpUsb(port).transaction(0x1002, intArrayOf(1))
+        assertEquals(0x2001, r.code)
+        assertEquals(3, big)
+    }
 }

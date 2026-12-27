@@ -186,6 +186,13 @@ class PtpUsb(private val port: UsbPort) {
     private val chunk = ByteArray(CHUNK)
     private var transactionId = 0
 
+    /**
+     * Tamanho de cada leitura. Alguns aparelhos (visto num Galaxy com Android 17) recusam na hora
+     * leituras grandes; aí passa para blocos de 16 KB até o fim da conexão.
+     */
+    private var readBlock = CHUNK
+    private var refusals = 0
+
     /** A próxima transação abre a sessão: pelo padrão PTP, ela usa o número 0. */
     fun restartTransactionIds() {
         transactionId = -1
@@ -201,7 +208,7 @@ class PtpUsb(private val port: UsbPort) {
         val haltIn = port.clearHaltIn()
         var drained = 0
         for (i in 0 until 8) {
-            val n = port.read(chunk, 0, chunk.size, 200)
+            val n = port.read(chunk, 0, readBlock, 200)
             if (n <= 0) break
             drained += n
         }
@@ -228,7 +235,7 @@ class PtpUsb(private val port: UsbPort) {
         val haltIn = port.clearHaltIn()
         var drained = 0
         for (i in 0 until 4) {
-            val n = port.read(chunk, 0, chunk.size, 150)
+            val n = port.read(chunk, 0, readBlock, 150)
             if (n <= 0) break
             drained += n
         }
@@ -328,9 +335,17 @@ class PtpUsb(private val port: UsbPort) {
         // Pacotes vazios (fim de uma fase de dados com tamanho múltiplo do pacote USB) são pulados.
         repeat(4) {
             val started = SystemClock.elapsedRealtime()
-            val n = port.read(chunk, 0, chunk.size, timeoutMs)
+            val n = port.read(chunk, 0, readBlock, timeoutMs)
             val took = SystemClock.elapsedRealtime() - started
-            if (n < 0 && took < timeoutMs / 2) return STALLED
+            if (n < 0 && took < timeoutMs / 2) {
+                if (refusals == 0) DiagLog.add("leitura recusada na hora: $n em $took ms (bloco de ${readBlock / 1024} KB)")
+                if (++refusals >= SMALL_AFTER && readBlock > SMALL_BLOCK) {
+                    readBlock = SMALL_BLOCK
+                    DiagLog.add("o aparelho recusa leituras grandes: lendo em blocos de ${SMALL_BLOCK / 1024} KB")
+                }
+                return STALLED
+            }
+            refusals = 0
             if (n < 0) throw PtpException("A câmera não respondeu pelo USB ($took ms)")
             if (n >= HEADER) return n
             if (n > 0) throw PtpException("Pacote USB inválido ($n bytes)")
@@ -347,7 +362,7 @@ class PtpUsb(private val port: UsbPort) {
         var got = first
         var emptyReads = 0
         while (got < size) {
-            val n = port.read(out, got, minOf(CHUNK, size - got), timeoutMs)
+            val n = port.read(out, got, minOf(readBlock, size - got), timeoutMs)
             if (n < 0) throw PtpException("A transferência pelo USB foi interrompida")
             if (n == 0 && ++emptyReads > 4) throw PtpException("A câmera parou de enviar dados")
             got += n
@@ -383,6 +398,8 @@ class PtpUsb(private val port: UsbPort) {
     private companion object {
         const val HEADER = 12
         const val CHUNK = 256 * 1024
+        const val SMALL_BLOCK = 16 * 1024
+        const val SMALL_AFTER = 3
         const val TIMEOUT_MS = 5000
 
         /** Recusa rápida na leitura: espera e tenta de novo a mesma resposta, até o tempo limite. */
