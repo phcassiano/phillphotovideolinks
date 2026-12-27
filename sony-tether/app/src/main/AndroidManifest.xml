@@ -10,6 +10,8 @@
 
     <!-- Para achar o app de envio da Fotop ou da Banlek no tablet (upload em tempo real). -->
     <queries>
+        <!-- O app da Banlek para fotógrafos: abrir, e ver se recebe fotos pelo Compartilhar (Diagnóstico). -->
+        <package android:name="com.banlek.fotografo" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

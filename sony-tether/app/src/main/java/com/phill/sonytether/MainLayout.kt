@@ -528,7 +528,7 @@ internal fun MainActivity.selectTab(index: Int) {
 }
 
 internal fun MainActivity.showDiagnostics() {
-    val text = DiagLog.text()
+    val text = DiagLog.text() + BanlekProbe.report(this).joinToString("\n", postfix = "\n")
     val view = label(text, 11f, Color.WHITE).apply {
         typeface = Typeface.MONOSPACE
         setTextIsSelectable(true)

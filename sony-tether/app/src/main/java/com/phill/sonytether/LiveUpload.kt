@@ -12,7 +12,7 @@ import android.net.Uri
  */
 enum class LiveTarget(val id: String, val title: String, val packageName: String?, val site: String, val appName: String) {
     FOTOP("fotop", "Fotop", "com.fotop.fotografos", "https://fotop.com/photographers", "app da Fotop"),
-    BANLEK("banlek", "Banlek", null, "https://banlek.com", "app da Banlek"),
+    BANLEK("banlek", "Banlek", BanlekProbe.PACKAGE, "https://banlek.com", "app da Banlek"),
 
     /** Google Drive pelo DriveSync (Autosync, da MetaCtrl), que vigia a pasta e sobe para o Drive. */
     DRIVE("drive", "Google Drive", "com.ttxapps.drivesync", "https://play.google.com/store/apps/details?id=com.ttxapps.drivesync", "DriveSync");

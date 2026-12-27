@@ -215,6 +215,10 @@ internal fun MainActivity.editLive(target: LiveTarget) {
                 "(sessão, data e número). Esconder uma foto tira ela da pasta; mudar o preset refaz a cópia com o mesmo nome.",
             12f, MUTED,
         ).apply { setPadding(0, dp(12), 0, 0) })
+        if (target == LiveTarget.BANLEK) addView(ui.row(R.drawable.ic_share, "Teste: mandar uma foto para o app da Banlek", chevron = false) {
+            dialog.dismiss()
+            testBanlekShare()
+        }, ui.matchWidth(48, 12))
         addView(ui.row(R.drawable.ic_delete_outline, "Esvaziar a pasta para o próximo evento", chevron = false) {
             dialog.dismiss()
             confirmEmptyLive(target)
@@ -252,10 +256,10 @@ internal fun MainActivity.liveSteps(target: LiveTarget): List<String> = when (ta
         "Deixe o tablet com internet (Wi-Fi do local ou 4G). Sem o app, dá para subir a pasta pelo site, no Chrome.",
     )
     LiveTarget.BANLEK -> listOf(
-        "Instale o Banlek Uploader e entre com a sua conta. Escolha o álbum do evento.",
-        "No Uploader, adicione a pasta ${target.path} como pasta sincronizada.",
-        "Ligue \"Enviar na hora\" aqui. Cada foto que chega da câmera vai para a pasta e o Uploader sobe sozinho.",
-        "Se o Uploader não estiver disponível para Android, suba a pasta pelo site da Banlek no Chrome (Álbuns › enviar fotos).",
+        "O Revela continua com a câmera: não ligue a câmera no app da Banlek ao mesmo tempo (os dois disputam o cabo).",
+        "Ligue \"Enviar na hora\" aqui. Cada foto pronta (preset, sem as rejeitadas) vai para a pasta ${target.path}.",
+        "No computador, o Banlek Uploader (Mac) vigia uma pasta e sobe para o álbum: dá para usar copiando essa pasta. No Android a Banlek ainda não diz que vigia pasta.",
+        "Teste abaixo se o app da Banlek no tablet recebe fotos pelo Compartilhar, e para qual álbum elas vão. O resultado fica no Diagnóstico.",
     )
     LiveTarget.DRIVE -> listOf(
         "Já configurado para o seu DriveSync: as fotos vão para ${target.path} (memória interna), a pasta ligada a /revela no Drive, numa pasta só por evento, com o nome do evento.",
@@ -301,4 +305,34 @@ internal fun MainActivity.confirmEmptyLive(target: LiveTarget) {
         }
         .setNegativeButton("Cancelar", null)
         .show()
+}
+
+/**
+ * Spike da Banlek: manda a foto aberta (pronta, como ela iria para o álbum) pelo "Compartilhar" do
+ * Android direto para o app da Banlek. Serve para ver no tablet se ele aceita, para qual álbum vai
+ * e se pede confirmação. O resultado fica no Diagnóstico.
+ */
+internal fun MainActivity.testBanlekShare() {
+    val photo = current ?: shoot.photos.lastOrNull { !it.deleted && !it.hidden }
+    val uri = photo?.let { live.getValue(LiveTarget.BANLEK).copy(it)?.uri ?: it.edited ?: it.original }
+    if (photo == null || uri == null) {
+        Toast.makeText(this, "Abra uma foto da sessão primeiro.", Toast.LENGTH_LONG).show()
+        return
+    }
+    BanlekProbe.report(this).forEach(DiagLog::add)
+    val intent = BanlekProbe.share(this, uri)
+    if (intent == null) {
+        DiagLog.add("Banlek: teste de compartilhar não enviado (app ausente ou não recebe fotos de outros apps)")
+        AlertDialog.Builder(this)
+            .setTitle("A Banlek não recebe fotos de outros apps")
+            .setMessage("O app da Banlek não está instalado ou não aceita fotos pelo Compartilhar. O caminho continua sendo a pasta do upload ao vivo. Detalhes no Diagnóstico.")
+            .setPositiveButton("OK", null)
+            .show()
+        return
+    }
+    DiagLog.add("Banlek: teste de compartilhar enviado com ${photo.name}")
+    runCatching { startActivity(intent) }.onFailure {
+        DiagLog.add("Banlek: o app recusou o compartilhar (${it.javaClass.simpleName})")
+        Toast.makeText(this, "O app da Banlek recusou a foto. Detalhes no Diagnóstico.", Toast.LENGTH_LONG).show()
+    }
 }
