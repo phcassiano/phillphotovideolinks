@@ -171,6 +171,17 @@ class BanlekUploadTest {
         assertTrue(q.next("A") != null)
     }
 
+    /** Revela Auto: a mesma foto enfileirada de novo (app reaberto, rajada reprocessada) não sobe duas vezes. */
+    @Test
+    fun autoPhotoQueuedTwiceGoesOnce() {
+        val q = BanlekQueue(org.robolectric.RuntimeEnvironment.getApplication(), "auto-idem.db")
+        val uri = Uri.parse("content://teste/auto1")
+        val sha = BanlekUploader.sha256(byteArrayOf(1, 2, 3))
+        assertEquals(BanlekQueue.Added.QUEUED, q.add("auto/s1/1", "Prova_001.jpg", sha, uri, "Prova"))
+        assertEquals(BanlekQueue.Added.DUPLICATE, q.add("auto/s1/1", "Prova_001.jpg", sha, uri, "Prova"))
+        assertEquals(1, q.counts()[BanlekState.WAITING])
+    }
+
     @Test
     fun backoffGrowsAndStaysBounded() {
         val r = Random(1)

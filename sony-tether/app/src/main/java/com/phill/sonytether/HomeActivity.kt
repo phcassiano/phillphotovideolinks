@@ -21,14 +21,15 @@ import android.widget.ScrollView
  */
 class HomeActivity : Activity() {
 
-    enum class Mode(val key: String) { PHOTOGRAPHER("revela"), CABINE("cabine") }
+    enum class Mode(val key: String) { PHOTOGRAPHER("revela"), CABINE("cabine"), AUTO("auto") }
 
     private val ui by lazy { Ui(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-            open(lastMode(this) ?: Mode.PHOTOGRAPHER, intent)
+            // O Auto usa a câmera do celular: câmera no cabo abre o último modo de câmera no cabo.
+            open(lastMode(this)?.takeIf { it != Mode.AUTO } ?: Mode.PHOTOGRAPHER, intent)
             return
         }
         buildUi()
@@ -56,6 +57,15 @@ class HomeActivity : Activity() {
                     "Para o convidado",
                     "A foto aparece grande, o convidado escolhe o filtro e baixa no celular pelo QR Code. Também envia e imprime na hora.",
                     Mode.CABINE,
+                ),
+                if (landscape) LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(20) } else ui.wrap(16),
+            )
+            addView(
+                card(
+                    R.drawable.ic_directions_run, "Revela Auto",
+                    "Só o celular, no tripé",
+                    "A câmera do celular fotografa sozinha quando o atleta cruza a linha. Rajada curta, seleção automática e envio para Banlek, Drive ou Fotop.",
+                    Mode.AUTO,
                 ),
                 if (landscape) LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(20) } else ui.wrap(16),
             )
@@ -105,7 +115,11 @@ class HomeActivity : Activity() {
     /** Abre o modo e fecha esta tela; [usb] repassa o aviso de câmera ligada. */
     private fun open(mode: Mode, usb: Intent?) {
         remember(this, mode)
-        val target = Intent(this, if (mode == Mode.CABINE) CabineActivity::class.java else MainActivity::class.java)
+        val target = Intent(this, when (mode) {
+            Mode.CABINE -> CabineActivity::class.java
+            Mode.AUTO -> com.phill.sonytether.auto.AutoActivity::class.java
+            Mode.PHOTOGRAPHER -> MainActivity::class.java
+        })
         usb?.let {
             target.action = it.action
             it.extras?.let(target::putExtras)

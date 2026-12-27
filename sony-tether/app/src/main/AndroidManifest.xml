@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
+    <!-- Revela Auto: a câmera do próprio celular (os outros modos não precisam dela). -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Galeria do cliente: o tablet serve as fotos na rede Wi-Fi local (sem internet) -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -54,5 +57,13 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:launchMode="singleTask" />
+
+        <!-- Revela Auto: o celular no tripé fotografa quando alguém cruza a linha. Paisagem ou
+             retrato fixos (escolha nos ajustes), para a prévia não girar no meio da prova. -->
+        <activity
+            android:name=".auto.AutoActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape" />
     </application>
 </manifest>

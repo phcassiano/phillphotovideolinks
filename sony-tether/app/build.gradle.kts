@@ -13,8 +13,8 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 55
-        versionName = "0.24.0-beta"
+        versionCode = 56
+        versionName = "0.25.0-beta"
         // Tablets Android são ARM: as bibliotecas nativas do detector de rostos só para eles.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -75,6 +75,8 @@ android {
 dependencies {
     // Seleção automática: olhos fechados, com o detector de rostos que roda no tablet (sem internet).
     implementation("com.google.mlkit:face-detection:16.1.7")
+    // Revela Auto: acha a pessoa no quadro da câmera do celular, no aparelho (sem internet).
+    implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
     testImplementation("junit:junit:4.13.2")
     // Cliente FTP de verdade para testar o servidor do app.
     testImplementation("commons-net:commons-net:3.11.1")
