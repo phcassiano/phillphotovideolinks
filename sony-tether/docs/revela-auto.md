@@ -66,7 +66,10 @@ desarmado. Ele também desarma se o fotógrafo sair da tela.
   - A seta dourada na tela mostra o sentido que dispara.
 - **Limites:**
   - pausa entre disparos;
-  - rajada de 1 a 5 fotos;
+  - rajada de 1 a 10 fotos (Disparo › Rajada), com o tempo entre as fotos: o mais rápido que o
+    celular faz, ou espaçadas de 50 a 500 ms para pegar momentos diferentes da passada;
+  - de cada rajada vão para o envio só a mais nítida, as 2 ou 3 mais nítidas, ou todas as nítidas
+    e diferentes (padrão). Todas ficam guardadas na sessão;
   - máximo de fotos por minuto;
   - máximo de fotos por sessão;
   - não dispara enquanto a rajada anterior não terminou.

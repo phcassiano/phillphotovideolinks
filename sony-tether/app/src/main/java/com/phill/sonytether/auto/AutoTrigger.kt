@@ -51,6 +51,9 @@ data class Zone(val left: Float, val top: Float, val right: Float, val bottom: F
  */
 enum class Direction(val label: String) { ANY("Os dois sentidos"), FORWARD("Só ida"), BACKWARD("Só volta") }
 
+/** Maior rajada permitida (fotos por disparo). */
+const val MAX_BURST = 10
+
 data class AutoSettings(
     val line: Line = Line(0.5f, 0.1f, 0.5f, 0.9f),
     val zone: Zone = Zone.ALL,
@@ -60,8 +63,12 @@ data class AutoSettings(
     /** Confiança média mínima do detector. As caixas já passam por 3 quadros seguidos, então dá para ser mais baixa. */
     val minConfidence: Float = 0.4f,
     val cooldownMs: Long = 1500,
-    /** Fotos por disparo (rajada curta), de 1 a 5. */
+    /** Fotos por disparo (rajada), de 1 a [MAX_BURST]. */
     val burst: Int = 3,
+    /** Tempo entre as fotos da rajada (ms). 0 = o mais rápido que o celular faz. */
+    val burstIntervalMs: Int = 0,
+    /** Quantas fotos de cada rajada vão para a venda/envio: 0 = todas as nítidas e diferentes; N = as N mais nítidas. */
+    val keepPerBurst: Int = 0,
     val maxPerMinute: Int = 40,
     val maxPerSession: Int = 3000,
     /** Quadros seguidos em que a pessoa precisa aparecer antes de contar: some com o "fantasma" de um quadro só. */
@@ -72,7 +79,9 @@ data class AutoSettings(
     val minSpeed: Float = 0.08f,
 ) {
     fun clamped() = copy(
-        burst = burst.coerceIn(1, 5),
+        burst = burst.coerceIn(1, MAX_BURST),
+        burstIntervalMs = burstIntervalMs.coerceIn(0, 1000),
+        keepPerBurst = keepPerBurst.coerceIn(0, MAX_BURST),
         minHeight = minHeight.coerceIn(0f, 1f),
         minConfidence = minConfidence.coerceIn(0f, 1f),
         cooldownMs = cooldownMs.coerceIn(0, 60_000),

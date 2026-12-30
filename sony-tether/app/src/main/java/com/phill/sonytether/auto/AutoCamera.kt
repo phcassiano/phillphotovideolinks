@@ -332,7 +332,7 @@ class AutoCamera(context: Context, private val listener: Listener) {
     }
 
     /** Dispara [size] fotos seguidas. [trigger] volta no [Listener] (o quadro que disparou). */
-    fun capture(size: Int, trigger: Any?): Burst? {
+    fun capture(size: Int, trigger: Any?, intervalMs: Int = 0): Burst? {
         val burst = Burst(size, SystemClock.elapsedRealtime(), trigger)
         camera.post {
             val d = device
@@ -352,7 +352,7 @@ class AutoCamera(context: Context, private val listener: Listener) {
                     }.build()
                 }
                 bursts.addLast(burst)
-                s.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
+                val callback = object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frameNumber: Long) {
                         if (burst.shutterAt == 0L) burst.shutterAt = SystemClock.elapsedRealtime()
                     }
@@ -362,9 +362,22 @@ class AutoCamera(context: Context, private val listener: Listener) {
                         DiagLog.add("auto: foto falhou (motivo ${failure.reason})")
                         if (burst.received + burst.failed >= burst.size) finish(burst)
                     }
-                }, camera)
+                }
+                if (intervalMs <= 0 || size == 1) {
+                    s.captureBurst(requests, callback, camera)
+                } else {
+                    // Fotos espaçadas: cobre mais da passada do atleta (perna no ar, pé no chão).
+                    requests.forEachIndexed { i, r ->
+                        camera.postDelayed({
+                            if (!burst.done && session === s) runCatching { s.capture(r, callback, camera) }.onFailure {
+                                burst.failed++
+                                if (burst.received + burst.failed >= burst.size) finish(burst)
+                            }
+                        }, i.toLong() * intervalMs)
+                    }
+                }
                 // Se a câmera não responder, a rajada não fica pendurada para sempre.
-                camera.postDelayed({ if (!burst.done) { burst.failed = burst.size - burst.received; finish(burst) } }, 6000L + size * 1500L)
+                camera.postDelayed({ if (!burst.done) { burst.failed = burst.size - burst.received; finish(burst) } }, 6000L + size * (1500L + intervalMs))
             }.onFailure {
                 DiagLog.add("auto: disparo falhou: ${it.message}")
                 burst.failed = size

@@ -39,6 +39,17 @@ class AutoTriggerTest {
     }
 
     @Test
+    fun longBurstsUpToTen() {
+        val e = engine(AutoSettings(burst = 10, burstIntervalMs = 150, keepPerBurst = 2))
+        e.arm(0, testMode = false)
+        assertEquals(10, walk(e, 0.2f, 0.8f, 0))
+        val clamped = AutoSettings(burst = 25, burstIntervalMs = 5000, keepPerBurst = 30).clamped()
+        assertEquals(10, clamped.burst)
+        assertEquals(1000, clamped.burstIntervalMs)
+        assertEquals(10, clamped.keepPerBurst)
+    }
+
+    @Test
     fun aOneFrameGhostNeverFires() {
         val e = engine(AutoSettings(cooldownMs = 0))
         e.arm(0, testMode = false)

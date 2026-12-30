@@ -226,6 +226,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             runCatching { Direction.valueOf(p.getString("direction", d.direction.name)!!) }.getOrDefault(d.direction),
             p.getFloat("minHeight", d.minHeight), p.getFloat("minConfidence", d.minConfidence),
             p.getLong("cooldown", d.cooldownMs), p.getInt("burst", d.burst),
+            p.getInt("burstInterval", d.burstIntervalMs), p.getInt("keepPerBurst", d.keepPerBurst),
             p.getInt("maxPerMinute", d.maxPerMinute), p.getInt("maxPerSession", d.maxPerSession),
         )
     }
@@ -238,7 +239,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             .putFloat("ax", s.line.ax).putFloat("ay", s.line.ay).putFloat("bx", s.line.bx).putFloat("by", s.line.by)
             .putFloat("zl", s.zone.left).putFloat("zt", s.zone.top).putFloat("zr", s.zone.right).putFloat("zb", s.zone.bottom)
             .putString("direction", s.direction.name).putFloat("minHeight", s.minHeight).putFloat("minConfidence", s.minConfidence)
-            .putLong("cooldown", s.cooldownMs).putInt("burst", s.burst).putInt("maxPerMinute", s.maxPerMinute).putInt("maxPerSession", s.maxPerSession)
+            .putLong("cooldown", s.cooldownMs).putInt("burst", s.burst).putInt("burstInterval", s.burstIntervalMs).putInt("keepPerBurst", s.keepPerBurst).putInt("maxPerMinute", s.maxPerMinute).putInt("maxPerSession", s.maxPerSession)
             .apply()
     }
 
@@ -375,7 +376,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             lineView.flash(test = false)
             val cam = camera
             if (cam == null) engine.captureDone(now, ok = false, photos = 0)
-            else cam.capture(n, Trigger(burstIds.incrementAndGet(), frameTime, engine.lastTrigger))
+            else cam.capture(n, Trigger(burstIds.incrementAndGet(), frameTime, engine.lastTrigger), engine.settings.burstIntervalMs)
         }
         updateState()
     }
@@ -457,9 +458,12 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         val list = pending.remove(burstId) ?: return
         val best = list.maxByOrNull { it.sharpness } ?: return
         val recent = recentSharpness.takeLast(30)
+        val keep = engine.settings.keepPerBurst
+        val ranked = list.sortedByDescending { it.sharpness }
         val results = list.map { p ->
             val blurry = p.sharpness >= 0 && PhotoCheck.isBlurry(p.sharpness, recent)
-            val duplicate = p !== best && PhotoCheck.similar(p.hash, best.hash)
+            // "As N mais nítidas": as outras da rajada ficam guardadas, marcadas como repetidas.
+            val duplicate = p !== best && if (keep > 0) ranked.indexOf(p) >= keep else PhotoCheck.similar(p.hash, best.hash)
             Triple(p, blurry, duplicate)
         }
         list.forEach { if (it.sharpness >= 0) recentSharpness += it.sharpness }
@@ -955,6 +959,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     }
 
     private var openSheet: AlertDialog? = null
+    private var updateBurstNote: () -> Unit = {}
 
     // --- Preset do Lightroom -------------------------------------------------------------------
 
@@ -1099,10 +1104,25 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             choice(Direction.values().map { it.label }, s.direction.ordinal) { s = s.copy(direction = Direction.values()[it]) }
             note("A seta dourada na linha mostra o sentido que dispara.")
             heading("Fotos")
-            slider(4, s.burst - 1, { "Rajada: ${it + 1} foto(s) por disparo" }) { s = s.copy(burst = it + 1) }
+            slider(MAX_BURST - 1, s.burst - 1, { "Rajada: ${it + 1} foto(s) por disparo" }) { s = s.copy(burst = it + 1); updateBurstNote() }
+            heading("Tempo entre as fotos da rajada")
+            choice(BURST_INTERVALS.map { if (it == 0) "O mais rápido que o celular faz" else "$it ms (${"%.1f".format(Locale.US, 1000f / it)} fotos/s)" },
+                BURST_INTERVALS.indexOf(s.burstIntervalMs).coerceAtLeast(0)) { s = s.copy(burstIntervalMs = BURST_INTERVALS[it]); updateBurstNote() }
+            heading("De cada rajada, enviar")
+            choice(KEEP_OPTIONS.map { if (it == 0) "Todas as nítidas e diferentes" else if (it == 1) "Só a mais nítida" else "As $it mais nítidas" },
+                KEEP_OPTIONS.indexOf(s.keepPerBurst).coerceAtLeast(0)) { s = s.copy(keepPerBurst = KEEP_OPTIONS[it]); updateBurstNote() }
+            val burstNote = ui.text("", 12f, Palette.TEXT3)
+            addView(burstNote, ui.wrap(6))
+            updateBurstNote = {
+                val span = if (s.burstIntervalMs > 0) "${s.burstIntervalMs * (s.burst - 1)} ms" else "uns ${s.burst * 70} ms (depende do celular)"
+                burstNote.text = "A rajada cobre $span. Todas ficam guardadas na sessão; " +
+                    (if (s.keepPerBurst == 0) "vão para a venda as nítidas que não forem repetidas." else "vão para a venda as ${minOf(s.keepPerBurst, s.burst)} mais nítidas no atleta.") +
+                    " Espaçar 100 a 150 ms pega momentos diferentes da passada; o mais rápido pega o mesmo instante e deixa escolher a mais nítida."
+            }
+            updateBurstNote()
             slider(100, (s.cooldownMs / 100).toInt(), { "Pausa entre disparos: ${"%.1f".format(Locale.US, it / 10f)} s" }) { s = s.copy(cooldownMs = it * 100L) }
             note("Em grupo ninguém fica sem foto: quem cruza durante a rajada ou a pausa ganha a sua assim que a câmera fica livre, se ainda estiver inteiro na imagem.")
-            slider(119, s.maxPerMinute - 1, { "Máximo por minuto: ${it + 1} fotos" }) { s = s.copy(maxPerMinute = it + 1) }
+            slider(599, s.maxPerMinute - 1, { "Máximo por minuto: ${it + 1} fotos" }) { s = s.copy(maxPerMinute = it + 1) }
             slider(99, (s.maxPerSession / 100 - 1).coerceAtLeast(0), { "Máximo na sessão: ${(it + 1) * 100} fotos" }) { s = s.copy(maxPerSession = (it + 1) * 100) }
         }, onClose = { saveSettings(s) })
     }
@@ -1369,6 +1389,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         const val REQ_CAMERA = 41
         const val EXPORT_PX = 3000
         const val DIM_AFTER_MS = 15_000L
+        val BURST_INTERVALS = listOf(0, 50, 100, 150, 200, 300, 500)
+        val KEEP_OPTIONS = listOf(1, 2, 3, 0)
         const val REQUEST_PRESETS = 41
     }
 }
