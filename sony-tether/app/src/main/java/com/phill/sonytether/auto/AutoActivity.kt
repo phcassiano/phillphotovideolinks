@@ -79,7 +79,7 @@ import kotlin.math.max
  */
 class AutoActivity : Activity(), AutoCamera.Listener {
 
-    enum class Detector(val label: String) { PERSON("Pessoa (detector de pose, no celular)"), MOTION("Movimento (sem modelo; vários atletas)") }
+    enum class Detector(val label: String) { PERSON("Pessoas (detector do Google, no celular; vários atletas)"), MOTION("Movimento (sem modelo; celular fraco)") }
 
     private val ui by lazy { Ui(this) }
     private val main = Handler(Looper.getMainLooper())
@@ -138,7 +138,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private var lastSave = 0L
 
     private class Pending(val number: Int, val name: String, val uri: Uri, val sharpness: Float, val hash: Long, val width: Int, val height: Int)
-    private class Trigger(val id: Int, val frameTime: Long)
+    /** [subject]: onde a pessoa que disparou deve estar na foto (0..1, de pé), para escolher a mais nítida nela. */
+    private class Trigger(val id: Int, val frameTime: Long, val subject: Box?)
 
     // --- Ciclo de vida -------------------------------------------------------------------------
 
@@ -232,6 +233,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private fun saveSettings(s: AutoSettings) {
         engine.settings = s
         lineView.settings = engine.settings
+        camera?.let { it.controls.focusArea = focusArea(engine.settings); it.update() }
         prefs.edit()
             .putFloat("ax", s.line.ax).putFloat("ay", s.line.ay).putFloat("bx", s.line.bx).putFloat("by", s.line.by)
             .putFloat("zl", s.zone.left).putFloat("zt", s.zone.top).putFloat("zr", s.zone.right).putFloat("zb", s.zone.bottom)
@@ -249,6 +251,18 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         c.maxIso = prefs.getInt("maxIso", 3200)
         c.awb = prefs.getInt("awb", CaptureRequest.CONTROL_AWB_MODE_AUTO)
         c.needsNv21 = detector == Detector.PERSON
+        c.focusArea = focusArea(engine.settings)
+    }
+
+    /** Onde o atleta estará na foto: em volta da linha, dentro da zona. Foco e luz medidos ali. */
+    private fun focusArea(s: AutoSettings): Box {
+        val l = s.line
+        val pad = 0.12f
+        val left = (minOf(l.ax, l.bx) - pad).coerceAtLeast(s.zone.left)
+        val right = (maxOf(l.ax, l.bx) + pad).coerceAtMost(s.zone.right)
+        val top = (minOf(l.ay, l.by) - pad).coerceAtLeast(s.zone.top)
+        val bottom = (maxOf(l.ay, l.by) + pad).coerceAtMost(s.zone.bottom)
+        return if (right - left < 0.05f || bottom - top < 0.05f) Box(0.3f, 0.3f, 0.7f, 0.7f, 1f) else Box(left, top, right, bottom, 1f)
     }
 
     private fun saveControls() {
@@ -337,7 +351,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         val boxes = when (detector) {
             Detector.PERSON -> {
                 val nv21 = frame.nv21 ?: return
-                val d = person ?: PersonDetector().also { person = it }
+                val d = person ?: PersonDetector(applicationContext).also { person = it }
                 d.detect(nv21, frame.width, frame.height, frame.rotation)
             }
             Detector.MOTION -> motion.detect(frame.y, frame.width, frame.height).map { MotionDetector.rotate(it, frame.rotation) }
@@ -354,13 +368,14 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             frames = 0
             fpsSince = now
         }
-        val n = engine.onFrame(now, boxes)
+        // O tempo do quadro (não o da tela): a velocidade de cada atleta sai certa mesmo com a tela atrasada.
+        val n = engine.onFrame(frameTime, boxes)
         lineView.boxes = boxes.map { b -> b to (engine.tracker.tracks.firstOrNull { it.box === b }?.id ?: 0) }
         if (n > 0) {
             lineView.flash(test = false)
             val cam = camera
             if (cam == null) engine.captureDone(now, ok = false, photos = 0)
-            else cam.capture(n, Trigger(burstIds.incrementAndGet(), frameTime))
+            else cam.capture(n, Trigger(burstIds.incrementAndGet(), frameTime, engine.lastTrigger))
         }
         updateState()
     }
@@ -370,12 +385,17 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         main.post { lastPhotoAt = SystemClock.elapsedRealtime() }
         if (index == 1 && burst.shutterAt > 0) {
             val latency = burst.shutterAt - trigger.frameTime
-            main.post { report.latencies += latency }
+            main.post {
+                report.latencies += latency
+                // Dispara antes o quanto a câmera demora: mediana das últimas rajadas.
+                val last = report.latencies.takeLast(9).sorted()
+                engine.leadMs = last[last.size / 2].coerceIn(0, 400)
+            }
         }
         pendingJobs.incrementAndGet()
         worker.execute {
             try {
-                savePhoto(jpeg, trigger.id)
+                savePhoto(jpeg, trigger.id, trigger.subject)
             } finally {
                 pendingJobs.decrementAndGet()
             }
@@ -402,7 +422,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
 
     // --- Fotos: sessão, seleção automática, preset e envio (thread "auto-fotos") ---------------
 
-    private fun savePhoto(jpeg: ByteArray, burstId: Int) {
+    private fun savePhoto(jpeg: ByteArray, burstId: Int, subject: Box?) {
         val target = session.target("auto${System.nanoTime()}.jpg")
         val uri = PhotoStore.saveOriginal(this, session.folder, target.name, jpeg)
         if (uri == null) {
@@ -411,12 +431,26 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         }
         photosSaved.incrementAndGet()
         val small = PhotoStore.decodePreview(jpeg, 1024)
-        val sharp = small?.let { PhotoCheck.sharpness(it) } ?: -1f
+        // Nitidez no atleta que disparou, não no prédio atrás: a melhor da rajada é a dele nítido.
+        val sharp = small?.let { subjectSharpness(it, subject) } ?: -1f
         val hash = small?.let { PhotoCheck.hash(it) } ?: 0L
         val w = small?.width ?: 0
         val h = small?.height ?: 0
         small?.recycle()
         pending.getOrPut(burstId) { ArrayList() } += Pending(target.number, target.name, uri, sharp, hash, w, h)
+    }
+
+    private fun subjectSharpness(small: Bitmap, subject: Box?): Float {
+        val b = subject ?: return PhotoCheck.sharpness(small)
+        val padX = (b.right - b.left) * 0.15f
+        val padY = (b.bottom - b.top) * 0.05f
+        val l = ((b.left - padX).coerceIn(0f, 1f) * small.width).toInt()
+        val t = ((b.top - padY).coerceIn(0f, 1f) * small.height).toInt()
+        val r = ((b.right + padX).coerceIn(0f, 1f) * small.width).toInt()
+        val bo = ((b.bottom + padY).coerceIn(0f, 1f) * small.height).toInt()
+        if (r - l < 32 || bo - t < 32) return PhotoCheck.sharpness(small)
+        val crop = Bitmap.createBitmap(small, l, t, r - l, bo - t)
+        return PhotoCheck.sharpness(crop).also { if (crop !== small) crop.recycle() }
     }
 
     private fun finishBurst(burstId: Int) {
@@ -612,7 +646,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             if (report.manualCount > 0) " · ${report.manualCount} contados" else ""
         val r = lastReading
         status.text = listOfNotNull(
-            if (camera == null || caps == null) "câmera fechada" else "${if (detector == Detector.PERSON) "pessoa" else "movimento"} $fps qps",
+            if (camera == null || caps == null) "câmera fechada" else "${if (detector == Detector.PERSON) "pessoas" else "movimento"} $fps qps",
+            engine.leadMs.takeIf { it > 0 }?.let { "antecipa $it ms" },
             "fila ${queueWaiting()}",
             r?.takeIf { it.batteryPercent >= 0 }?.let { "bateria ${it.batteryPercent}%${if (it.charging) " carregando" else ""}" },
             r?.batteryTempC?.let { "${it.toInt()} °C" },
@@ -1066,6 +1101,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             heading("Fotos")
             slider(4, s.burst - 1, { "Rajada: ${it + 1} foto(s) por disparo" }) { s = s.copy(burst = it + 1) }
             slider(100, (s.cooldownMs / 100).toInt(), { "Pausa entre disparos: ${"%.1f".format(Locale.US, it / 10f)} s" }) { s = s.copy(cooldownMs = it * 100L) }
+            note("Em grupo ninguém fica sem foto: quem cruza durante a rajada ou a pausa ganha a sua assim que a câmera fica livre, se ainda estiver inteiro na imagem.")
             slider(119, s.maxPerMinute - 1, { "Máximo por minuto: ${it + 1} fotos" }) { s = s.copy(maxPerMinute = it + 1) }
             slider(99, (s.maxPerSession / 100 - 1).coerceAtLeast(0), { "Máximo na sessão: ${(it + 1) * 100} fotos" }) { s = s.copy(maxPerSession = (it + 1) * 100) }
         }, onClose = { saveSettings(s) })
@@ -1272,7 +1308,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     }
 
     private fun showDiagnostics() {
-        val text = DiagLog.text()
+        val text = (person?.description?.takeIf { it.isNotEmpty() }?.let { "Detector: $it\n\n" } ?: "") + DiagLog.text()
         AlertDialog.Builder(this)
             .setTitle("Diagnóstico")
             .setView(ScrollView(this).apply {

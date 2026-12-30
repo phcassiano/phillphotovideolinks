@@ -17,6 +17,7 @@ import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
 import android.os.Build
+import android.hardware.camera2.params.MeteringRectangle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -83,6 +84,8 @@ class AutoCamera(context: Context, private val listener: Listener) {
         val afModes: IntArray,
         val minFocusDistance: Float,
         val awbModes: IntArray,
+        val afRegions: Int,
+        val aeRegions: Int,
         val raw: Boolean,
         val burst: Boolean,
         val level: Int,
@@ -111,6 +114,8 @@ class AutoCamera(context: Context, private val listener: Listener) {
         var maxIso = 3200
         var awb = CaptureRequest.CONTROL_AWB_MODE_AUTO
         var needsNv21 = true
+        /** Área (0..1, de pé como na tela) onde focar e medir a luz: a região da linha. */
+        var focusArea: Box? = null
     }
 
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -286,11 +291,44 @@ class AutoCamera(context: Context, private val listener: Listener) {
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, c.ev.coerceIn(k.evRange.lower, k.evRange.upper))
         }
         if (c.awb in k.awbModes) b.set(CaptureRequest.CONTROL_AWB_MODE, c.awb)
+        meteringRegion(c.focusArea)?.let { m ->
+            if (k.afRegions > 0 && !c.focusLocked) b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(m))
+            if (k.aeRegions > 0 && !manual) b.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(m))
+        }
         if (still) {
             b.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
             b.set(CaptureRequest.JPEG_ORIENTATION, rotation)
             b.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
         }
+    }
+
+    /**
+     * A área da tela (de pé) no sensor: desfaz o giro, encaixa na parte do sensor que a prévia
+     * mostra (16:9 corta em cima e embaixo) e, sem zoom pelo CONTROL_ZOOM_RATIO, no recorte do zoom.
+     */
+    private fun meteringRegion(area: Box?): MeteringRectangle? {
+        val a = area ?: return null
+        val k = caps ?: return null
+        val full = activeArray ?: return null
+        val crop = if (Build.VERSION.SDK_INT >= 30 && k.opticalZoom) Rect(full) else {
+            val zoom = controls.zoom.coerceIn(k.zoomRange.lower, k.zoomRange.upper)
+            val w = (full.width() / zoom).toInt()
+            val h = (full.height() / zoom).toInt()
+            Rect(full.centerX() - w / 2, full.centerY() - h / 2, full.centerX() + w / 2, full.centerY() + h / 2)
+        }
+        val s = MotionDetector.rotate(a, (360 - rotation) % 360)
+        // Parte do sensor que a imagem analisada cobre (mesma proporção da análise).
+        val ratio = k.analysisSize.width.toFloat() / k.analysisSize.height
+        var vw = crop.width().toFloat()
+        var vh = vw / ratio
+        if (vh > crop.height()) { vh = crop.height().toFloat(); vw = vh * ratio }
+        val ox = crop.left + (crop.width() - vw) / 2
+        val oy = crop.top + (crop.height() - vh) / 2
+        val l = (ox + s.left * vw).roundToInt().coerceIn(full.left, full.right - 1)
+        val t = (oy + s.top * vh).roundToInt().coerceIn(full.top, full.bottom - 1)
+        val r = (ox + s.right * vw).roundToInt().coerceIn(l + 1, full.right)
+        val bo = (oy + s.bottom * vh).roundToInt().coerceIn(t + 1, full.bottom)
+        return MeteringRectangle(l, t, r - l, bo - t, MeteringRectangle.METERING_WEIGHT_MAX)
     }
 
     /** Dispara [size] fotos seguidas. [trigger] volta no [Listener] (o quadro que disparou). */
@@ -471,6 +509,8 @@ class AutoCamera(context: Context, private val listener: Listener) {
             afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0),
             minFocusDistance = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
             awbModes = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: IntArray(0),
+            afRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0,
+            aeRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0,
             raw = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps,
             burst = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE in caps,
             level = c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) ?: 0,

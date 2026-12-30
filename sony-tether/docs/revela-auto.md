@@ -45,9 +45,22 @@ desarmado. Ele também desarma se o fotógrafo sair da tela.
 
 ## Como decide (`auto/AutoTrigger.kt`)
 
-- **Rastreamento:** cada pessoa vista é ligada à do quadro anterior que estiver mais perto. Cruzar
-  é o centro da caixa passar de um lado da linha para o outro. Cada pessoa dispara uma vez só.
-- **Filtros:** zona, tamanho mínimo (em % da altura da imagem), confiança mínima e sentido.
+- **Rastreamento:** o app prevê onde cada pessoa deve estar (pela velocidade) e liga cada caixa à
+  pessoa certa pela sobreposição e pela distância. Isso segura o rastro quando dois atletas passam
+  lado a lado. Cruzar é o centro da caixa passar de um lado da linha para o outro. Cada pessoa
+  dispara uma vez só.
+- **Contra disparo falso:**
+  - a pessoa precisa aparecer em 3 quadros seguidos antes de contar (some com reflexo e sombra de um quadro só);
+  - há uma faixa em volta da linha (2% da imagem) que não muda o lado: quem fica parado em cima dela não dispara;
+  - velocidade mínima atravessando a linha (8% da imagem por segundo): público parado, juiz e braço mexendo não contam.
+- **Disparo antecipado:** o app mede, a cada rajada, quanto a câmera demora do quadro até expor a
+  foto (mediana das últimas 9) e dispara esse tempo antes, pela velocidade de cada atleta. Assim a
+  foto sai com o atleta na linha, não um passo depois. O painel mostra "antecipa N ms".
+- **Grupo:** quem cruza durante a rajada ou a pausa entre disparos entra numa fila. Assim que a
+  câmera fica livre, sai uma rajada para o que está mais perto da linha, se ele ainda estiver
+  inteiro na imagem (até 1,5 s). A pausa vale só para não repetir a mesma cena.
+- **Filtros:** zona, tamanho mínimo (em % da altura da imagem), confiança mínima (média dos
+  quadros, 0,4 por padrão) e sentido.
   - Com a linha em pé, "ida" é da esquerda para a direita.
   - Com a linha deitada, "ida" é de baixo para cima.
   - A seta dourada na tela mostra o sentido que dispara.
@@ -64,8 +77,16 @@ os cruzamentos ignorados e o motivo de cada um.
 
 ## Detecção (offline)
 
-- **Pessoa:** usa o detector de pose do Google (ML Kit), que roda no celular. Acha a pessoa mais
-  visível do quadro, uma por vez. A confiança é a média dos pontos do corpo que aparecem.
+- **Pessoas:** detector de objetos do Google (MediaPipe, modelo EfficientDet-Lite treinado no
+  COCO), que roda no celular, sem internet. Acha várias pessoas por quadro, cada uma com a sua
+  caixa e confiança, então um grupo lado a lado vira um rastro por atleta. Começa no modelo
+  preciso, na placa de vídeo do celular quando dá; se passar de 90 ms por quadro, troca sozinho
+  para o rápido (Mais › Diagnóstico mostra qual está em uso e o tempo). Caixa mais larga que alta
+  ou minúscula (carro, placa, cabeça solta) é descartada.
+- **Teste com corrida de verdade:** os quadros de um vídeo de corrida (10 por segundo) passaram
+  pelo detector, e as caixas estão em `app/src/test/resources/corrida-deteccoes.txt`. O teste
+  `AutoReplayTest` passa tudo pela decisão de disparo: 24 rajadas, uma por atleta que cruzou a
+  linha, nenhuma repetida. Com o detector antigo (uma pessoa por quadro), eram 14.
 - **Movimento:** compara cada quadro com o fundo aprendido, sem modelo. Vê vários atletas ao mesmo
   tempo, mas exige o celular bem firme. Se a imagem inteira muda (luz acendeu, alguém mexeu no
   tripé), ele aprende o fundo de novo.
@@ -85,6 +106,14 @@ O que o aparelho não permite aparece em vermelho na tela Câmera, com o motivo.
 | Velocidade mínima e ISO máximo | "prioridade de velocidade": obturador fixo, e o ISO acompanha o brilho do quadro até o máximo escolhido | sem controle manual (MANUAL_SENSOR): fica no automático, com aviso |
 | Balanço de branco | modos que o aparelho tem | só automático |
 | RAW/DNG | **não grava nesta versão**, mesmo em aparelho que suporta: deixa a rajada lenta e esquenta o celular. Só depois de testar por aparelho | — |
+
+**Foco e luz na linha:** a câmera foca e mede a luz na região em volta da linha (dentro da zona),
+onde o atleta vai estar na foto, e não no céu ou no prédio atrás. Muda sozinho quando você move a
+linha.
+
+**A melhor da rajada é a do atleta nítido:** a nitidez é medida na caixa de quem disparou (onde ele
+deve estar na foto), não na imagem inteira. Um fundo nítido não salva mais uma foto com o atleta
+tremido.
 
 As fotos saem em JPEG de qualidade 95, com o giro certo, em **9:16** (16:9 com o celular deitado), na maior resolução que o aparelho tem nessa proporção. Em Câmera › Proporção da foto dá para trocar para 3:4, que usa o sensor inteiro e tem mais resolução.
 

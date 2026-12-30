@@ -39,6 +39,66 @@ class AutoTriggerTest {
     }
 
     @Test
+    fun aOneFrameGhostNeverFires() {
+        val e = engine(AutoSettings(cooldownMs = 0))
+        e.arm(0, testMode = false)
+        // Reflexo/sombra: aparece de um lado num quadro e do outro no seguinte, e some.
+        assertEquals(0, e.onFrame(0, listOf(at(0.45f))))
+        assertEquals(0, e.onFrame(50, listOf(at(0.55f))))
+        assertEquals(0, e.onFrame(900, emptyList()))
+        assertTrue(events.none { it.kind == AutoEvent.Kind.FIRE })
+    }
+
+    @Test
+    fun someoneStandingOnTheLineDoesNotFire() {
+        val e = engine(AutoSettings(cooldownMs = 0))
+        e.arm(0, testMode = false)
+        var shots = 0
+        // Público parado em cima da linha, balançando um pouco (centro vai de 0,49 a 0,51).
+        for (i in 0..60) shots += e.onFrame(i * 50L, listOf(at(0.5f + if (i % 2 == 0) 0.01f else -0.01f)))
+        assertEquals(0, shots)
+        // E quem cruza devagar, quase parado, também não.
+        e.tracker.clear()
+        for (i in 0..80) shots += e.onFrame(10_000 + i * 100L, listOf(at(0.46f + i * 0.001f)))
+        assertEquals(0, shots)
+        assertTrue(events.any { it.kind == AutoEvent.Kind.STILL })
+    }
+
+    @Test
+    fun theSecondRunnerOfAGroupStillGetsHisBurst() {
+        val e = engine(AutoSettings(cooldownMs = 300, burst = 2))
+        e.arm(0, testMode = false)
+        var shots = 0
+        var t = 0L
+        // Dois atletas, o segundo 0,1 atrás: cruza com a câmera ainda fotografando o primeiro.
+        for (i in 0..16) {
+            t = i * 50L
+            val a = 0.2f + i * 0.05f
+            val n = e.onFrame(t, listOf(at(a, y = 0.3f), at(a - 0.1f, y = 0.75f)))
+            if (n > 0 && shots == 0) e.captureDone(t + 150, ok = true, photos = n)
+            shots += n
+        }
+        assertEquals(4, shots)
+        assertEquals(1, events.count { it.kind == AutoEvent.Kind.LATE_FIRE })
+    }
+
+    @Test
+    fun firesEarlyToMakeUpForTheCameraDelay() {
+        fun fireX(lead: Long): Float {
+            val e = engine(AutoSettings(cooldownMs = 0))
+            e.leadMs = lead
+            e.arm(0, testMode = false)
+            for (i in 0..40) {
+                val x = 0.2f + i * 0.02f
+                if (e.onFrame(i * 33L, listOf(at(x))) > 0) return x
+            }
+            return 1f
+        }
+        // 0,6 imagem por segundo; 150 ms de atraso = 0,09 de imagem.
+        assertTrue(fireX(150) < fireX(0) - 0.05f)
+    }
+
+    @Test
     fun startsDisarmedAndNeverFiresDisarmed() {
         val e = engine()
         assertEquals(AutoState.DISARMED, e.state)
@@ -83,16 +143,30 @@ class AutoTriggerTest {
     }
 
     @Test
-    fun cooldownBlocksTheNextAthlete() {
+    fun anotherAthleteInTheCooldownStillGetsABurst() {
         val e = engine(AutoSettings(cooldownMs = 2000, burst = 1))
         e.arm(0, testMode = false)
         assertEquals(1, walk(e, 0.2f, 0.8f, 0))
         e.captureDone(700, ok = true, photos = 1)
         e.tracker.clear()
-        assertEquals("1 s depois: ainda na pausa", 0, walk(e, 0.2f, 0.8f, 1000))
+        assertEquals("outro atleta 1 s depois: dispara mesmo na pausa", 1, walk(e, 0.2f, 0.8f, 1000))
         assertEquals(1, events.count { it.kind == AutoEvent.Kind.COOLDOWN })
-        e.tracker.clear()
-        assertEquals(1, walk(e, 0.2f, 0.8f, 5000))
+        assertEquals(1, events.count { it.kind == AutoEvent.Kind.LATE_FIRE })
+    }
+
+    @Test
+    fun whoLeftTheFrameDuringTheBurstIsDropped() {
+        val e = engine(AutoSettings(cooldownMs = 0, burst = 1))
+        e.arm(0, testMode = false)
+        var shots = 0
+        // O segundo cruza com a câmera ocupada e sai da imagem antes de ela ficar livre.
+        for (i in 0..16) {
+            val a = 0.2f + i * 0.05f
+            shots += e.onFrame(i * 50L, listOf(at(a, y = 0.3f), at(a + 0.05f, y = 0.75f)))
+        }
+        e.captureDone(2000, ok = true, photos = 1)
+        shots += e.onFrame(2050, emptyList())
+        assertEquals(1, shots)
     }
 
     @Test

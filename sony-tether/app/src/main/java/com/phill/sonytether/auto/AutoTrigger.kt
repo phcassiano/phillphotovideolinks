@@ -19,8 +19,20 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
 /** Linha de disparo, de A até B (0..1). O "lado" de um ponto é o sinal do produto vetorial. */
 data class Line(val ax: Float, val ay: Float, val bx: Float, val by: Float) {
     fun side(x: Float, y: Float): Int {
-        val v = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+        val v = signed(x, y)
         return if (v > 0) 1 else if (v < 0) -1 else 0
+    }
+
+    /** Distância com sinal até a linha (0..1 da imagem): o sinal é o lado. */
+    fun signed(x: Float, y: Float): Float {
+        val len = hypot(bx - ax, by - ay).coerceAtLeast(1e-6f)
+        return ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / len
+    }
+
+    /** Velocidade [vx],[vy] na direção que atravessa a linha (com o mesmo sinal de [signed]). */
+    fun across(vx: Float, vy: Float): Float {
+        val len = hypot(bx - ax, by - ay).coerceAtLeast(1e-6f)
+        return ((bx - ax) * vy - (by - ay) * vx) / len
     }
 }
 
@@ -45,12 +57,19 @@ data class AutoSettings(
     val direction: Direction = Direction.ANY,
     /** Altura mínima da pessoa, em fração da altura da imagem: ignora quem está longe. */
     val minHeight: Float = 0.2f,
-    val minConfidence: Float = 0.5f,
+    /** Confiança média mínima do detector. As caixas já passam por 3 quadros seguidos, então dá para ser mais baixa. */
+    val minConfidence: Float = 0.4f,
     val cooldownMs: Long = 1500,
     /** Fotos por disparo (rajada curta), de 1 a 5. */
     val burst: Int = 3,
     val maxPerMinute: Int = 40,
     val maxPerSession: Int = 3000,
+    /** Quadros seguidos em que a pessoa precisa aparecer antes de contar: some com o "fantasma" de um quadro só. */
+    val minHits: Int = 3,
+    /** Faixa em volta da linha (0..1) que não muda o lado: quem fica parado em cima dela não dispara. */
+    val band: Float = 0.02f,
+    /** Velocidade mínima atravessando a linha, em imagens por segundo: público parado e braço mexendo não contam. */
+    val minSpeed: Float = 0.08f,
 ) {
     fun clamped() = copy(
         burst = burst.coerceIn(1, 5),
@@ -59,40 +78,118 @@ data class AutoSettings(
         cooldownMs = cooldownMs.coerceIn(0, 60_000),
         maxPerMinute = maxPerMinute.coerceIn(1, 600),
         maxPerSession = maxPerSession.coerceIn(1, 100_000),
+        minHits = minHits.coerceIn(1, 10),
+        band = band.coerceIn(0f, 0.2f),
+        minSpeed = minSpeed.coerceIn(0f, 5f),
     )
 }
 
 /**
- * Liga cada caixa à pessoa do quadro anterior mais perto (rastreamento simples). Uma pessoa some
- * se ficar [maxMissingMs] sem aparecer.
+ * Liga cada caixa à mesma pessoa do quadro anterior. Prevê onde cada pessoa deve estar agora
+ * (pela velocidade) e escolhe pela sobreposição das caixas e pela distância, o que segura o
+ * rastro quando dois atletas passam lado a lado. Uma pessoa some se ficar [maxMissingMs] sem
+ * aparecer.
  */
 class Tracker(private val maxDistance: Float = 0.18f, private val maxMissingMs: Long = 700) {
-    class Track(val id: Int, var x: Float, var y: Float, var box: Box, var lastSeen: Long, var side: Int, var fired: Boolean = false)
+    class Track(val id: Int, var x: Float, var y: Float, var box: Box, var lastSeen: Long, var side: Int, var fired: Boolean = false) {
+        /** Velocidade (imagens por segundo), média suave. */
+        var vx = 0f
+        var vy = 0f
+        /** Quadros em que apareceu. */
+        var hits = 1
+        /** Confiança e altura médias: um quadro ruim não derruba a pessoa. */
+        var confidence = box.confidence
+        var height = box.height
+        /** Cruzou antes de estar confirmada: o lado de onde veio, para decidir quando confirmar. */
+        var crossedFrom = 0
+
+        fun predicted(now: Long): Box {
+            val dt = ((now - lastSeen).coerceAtMost(500)) / 1000f
+            return Box(box.left + vx * dt, box.top + vy * dt, box.right + vx * dt, box.bottom + vy * dt, box.confidence)
+        }
+    }
 
     private var nextId = 1
     val tracks = ArrayList<Track>()
 
     /** Devolve, para cada caixa, a pessoa a que ela pertence e o lado da linha onde estava antes. */
-    fun update(now: Long, boxes: List<Box>, line: Line): List<Pair<Track, Int>> {
+    fun update(now: Long, boxes: List<Box>, line: Line, band: Float = 0f, leadMs: Long = 0): List<Pair<Track, Int>> {
         tracks.removeAll { now - it.lastSeen > maxMissingMs }
-        val free = tracks.toMutableList()
+        // Todos os pares possíveis, do mais parecido para o menos.
+        val pairs = ArrayList<Triple<Float, Track, Box>>()
+        for (t in tracks) {
+            val p = t.predicted(now)
+            for (b in boxes) {
+                val d = hypot(p.cx - b.cx, p.cy - b.cy)
+                val iou = iou(p, b)
+                if (iou >= 0.1f || d <= maxDistance) pairs += Triple(d - iou, t, b)
+            }
+        }
+        pairs.sortBy { it.first }
+        val usedT = HashSet<Track>()
+        val usedB = HashSet<Box>()
         val out = ArrayList<Pair<Track, Int>>()
+        for ((_, t, b) in pairs) {
+            if (t in usedT || b in usedB) continue
+            usedT += t
+            usedB += b
+            out += t to move(t, b, now, line, band, leadMs)
+        }
         for (b in boxes.sortedByDescending { it.height }) {
-            val match = free.minByOrNull { hypot(it.x - b.cx, it.y - b.cy) }?.takeIf { hypot(it.x - b.cx, it.y - b.cy) <= maxDistance }
-            val track = match?.also { free.remove(it) } ?: Track(nextId++, b.cx, b.cy, b, now, line.side(b.cx, b.cy)).also { tracks += it }
-            val before = track.side
-            track.x = b.cx
-            track.y = b.cy
-            track.box = b
-            track.lastSeen = now
-            val side = line.side(b.cx, b.cy)
-            if (side != 0) track.side = side
-            out += track to before
+            if (b in usedB) continue
+            val t = Track(nextId++, b.cx, b.cy, b, now, sideOf(line, b.cx, b.cy, band, 0))
+            tracks += t
+            out += t to t.side
         }
         return out
     }
 
+    private fun move(t: Track, b: Box, now: Long, line: Line, band: Float, leadMs: Long): Int {
+        val dt = (now - t.lastSeen) / 1000f
+        if (dt > 0.001f) {
+            val a = if (t.hits == 1) 1f else 0.5f
+            t.vx += a * ((b.cx - t.x) / dt - t.vx)
+            t.vy += a * ((b.cy - t.y) / dt - t.vy)
+        }
+        t.x = b.cx
+        t.y = b.cy
+        t.box = b
+        t.lastSeen = now
+        t.hits++
+        t.confidence += 0.4f * (b.confidence - t.confidence)
+        t.height += 0.4f * (b.height - t.height)
+        val before = t.side
+        // Onde a pessoa vai estar quando a câmera expuser a foto: dispara antes para ela sair na linha.
+        val lead = if (t.hits >= 3) leadMs.coerceIn(0, 500) / 1000f else 0f
+        t.side = sideOf(line, b.cx + t.vx * lead, b.cy + t.vy * lead, band, before)
+        return before
+    }
+
+    /** Lado com uma faixa morta em volta da linha: dentro dela, continua no lado de antes. */
+    private fun sideOf(line: Line, x: Float, y: Float, band: Float, before: Int): Int {
+        val d = line.signed(x, y)
+        return when {
+            d > band -> 1
+            d < -band -> -1
+            before != 0 -> before
+            else -> 0
+        }
+    }
+
     fun clear() = tracks.clear()
+
+    companion object {
+        const val MIN_HITS_DEFAULT = 3
+
+        fun iou(a: Box, b: Box): Float {
+            val w = minOf(a.right, b.right) - maxOf(a.left, b.left)
+            val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+            if (w <= 0 || h <= 0) return 0f
+            val inter = w * h
+            val union = (a.right - a.left) * (a.bottom - a.top) + (b.right - b.left) * (b.bottom - b.top) - inter
+            return if (union <= 0) 0f else inter / union
+        }
+    }
 }
 
 /** Estados do Revela Auto. Sempre começa DESARMADO; só o fotógrafo arma. */
@@ -108,7 +205,8 @@ data class AutoEvent(val time: Long, val kind: Kind, val track: Int = 0, val det
         CROSS("cruzou a linha"), FIRE("disparo"), TEST_FIRE("disparo de teste (sem foto)"),
         WRONG_WAY("cruzou no sentido contrário"), SMALL("pequena demais"), LOW_CONFIDENCE("confiança baixa"),
         OUTSIDE("fora da zona"), COOLDOWN("na pausa entre disparos"), LIMIT_MINUTE("limite por minuto"),
-        LIMIT_SESSION("limite da sessão"), BUSY("ainda fotografando"),
+        LIMIT_SESSION("limite da sessão"), BUSY("ainda fotografando"), STILL("devagar demais na linha"),
+        LATE_FIRE("disparo logo depois da rajada anterior"),
         PHOTO("foto salva"), CAPTURE_ERROR("erro na captura"),
     }
 }
@@ -177,58 +275,108 @@ class AutoEngine(settings: AutoSettings = AutoSettings(), private val log: (Auto
         if (consecutiveErrors >= MAX_ERRORS) stop(now, "a câmera falhou $MAX_ERRORS vezes seguidas")
     }
 
+    /**
+     * Quanto antes disparar (ms): o tempo do quadro até a câmera expor a foto. O Revela Auto mede
+     * isso a cada rajada; com ele, a foto sai com o atleta na linha, não um passo depois.
+     */
+    var leadMs = 0L
+
+    /** Quem cruzou durante a rajada ou a pausa (grupo): dispara assim que der, se ainda estiver na imagem. */
+    private val waiting = ArrayList<Pair<Tracker.Track, Long>>()
+
     fun onFrame(now: Long, boxes: List<Box>): Int {
         val s = settings
         if (state == AutoState.COOLDOWN && now - lastFire >= s.cooldownMs) state = if (test) AutoState.TEST else AutoState.ARMED
-        val matched = tracker.update(now, boxes, s.line)
-        if (!armed) return 0
+        val matched = tracker.update(now, boxes, s.line, s.band, leadMs)
+        if (!armed) {
+            waiting.clear()
+            return 0
+        }
         var fire = 0
         for ((track, before) in matched) {
-            val b = track.box
+            if (track.fired) continue
             val side = track.side
-            if (before == 0 || side == 0 || side == before || track.fired) continue
-            // Cruzou: de [before] para [side].
+            // Cruzou antes de confirmar (entrou rápido perto da linha): guarda de onde veio.
+            if (before != 0 && side != 0 && side != before && track.hits < s.minHits && track.crossedFrom == 0) track.crossedFrom = before
+            val from = when {
+                track.hits < s.minHits -> continue
+                before != 0 && side != 0 && side != before -> before
+                track.crossedFrom != 0 && track.crossedFrom != side -> track.crossedFrom
+                else -> continue
+            }
+            track.crossedFrom = 0
+            // Cruzou: de [from] para [side].
             track.fired = true
+            val b = track.box
+            val speed = abs(s.line.across(track.vx, track.vy))
             val reason = when {
                 !s.zone.contains(b.cx, b.cy) -> AutoEvent.Kind.OUTSIDE
-                b.height < s.minHeight -> AutoEvent.Kind.SMALL
-                b.confidence < s.minConfidence -> AutoEvent.Kind.LOW_CONFIDENCE
+                track.height < s.minHeight -> AutoEvent.Kind.SMALL
+                track.confidence < s.minConfidence -> AutoEvent.Kind.LOW_CONFIDENCE
+                speed < s.minSpeed -> AutoEvent.Kind.STILL
                 s.direction == Direction.FORWARD && side != FORWARD_SIDE -> AutoEvent.Kind.WRONG_WAY
                 s.direction == Direction.BACKWARD && side == FORWARD_SIDE -> AutoEvent.Kind.WRONG_WAY
                 else -> null
             }
-            val detail = String.format(java.util.Locale.US, "altura %.2f, confiança %.2f", b.height, b.confidence)
+            val detail = String.format(java.util.Locale.US, "altura %.2f, confiança %.2f, velocidade %.2f", track.height, track.confidence, speed)
             if (reason != null) {
                 log(AutoEvent(now, reason, track.id, detail))
                 continue
             }
             log(AutoEvent(now, AutoEvent.Kind.CROSS, track.id, detail))
-            while (shots.isNotEmpty() && now - shots.first() >= 60_000) shots.removeFirst()
-            val blocked = when {
-                fire > 0 || state == AutoState.CAPTURING -> AutoEvent.Kind.BUSY
-                now - lastFire < s.cooldownMs -> AutoEvent.Kind.COOLDOWN
-                sessionShots >= s.maxPerSession -> AutoEvent.Kind.LIMIT_SESSION
-                shots.size >= s.maxPerMinute -> AutoEvent.Kind.LIMIT_MINUTE
-                else -> null
-            }
+            val blocked = blockedBy(now, fire)
             if (blocked != null) {
                 log(AutoEvent(now, blocked, track.id))
+                if (blocked == AutoEvent.Kind.BUSY || blocked == AutoEvent.Kind.COOLDOWN) waiting += track to now
                 continue
             }
-            val n = minOf(s.burst, s.maxPerSession - sessionShots)
-            lastFire = now
-            if (test) {
-                state = AutoState.COOLDOWN
-                log(AutoEvent(now, AutoEvent.Kind.TEST_FIRE, track.id, "$n foto(s) seriam tiradas"))
-                continue
-            }
-            repeat(n) { shots.addLast(now) }
-            sessionShots += n
-            state = AutoState.CAPTURING
-            fire = n
-            log(AutoEvent(now, AutoEvent.Kind.FIRE, track.id, "$n foto(s)"))
+            fire = shoot(now, track, AutoEvent.Kind.FIRE)
+        }
+        // Grupo: atletas que cruzaram com a câmera ocupada. Assim que ela fica livre, uma rajada para o
+        // que está mais perto da linha; a pausa entre disparos não vale aqui (cada um é outra pessoa).
+        waiting.removeAll { (track, at) -> now - at > WAIT_MS || now - track.lastSeen > 300 || track !in tracker.tracks || !inFrame(track.predicted(now + leadMs)) }
+        if (fire == 0 && waiting.isNotEmpty() && state != AutoState.CAPTURING && blockedBy(now, 0, ignoreCooldown = true) == null) {
+            val next = waiting.minBy { (t, _) -> abs(s.line.signed(t.x, t.y)) }
+            waiting.remove(next)
+            fire = shoot(now, next.first, AutoEvent.Kind.LATE_FIRE)
         }
         return fire
+    }
+
+    /** A pessoa inteira ainda cabe na foto (com uma folga de 2% de cada lado). */
+    private fun inFrame(b: Box) = b.left >= -0.02f && b.right <= 1.02f && b.top >= -0.05f
+
+    private fun blockedBy(now: Long, fire: Int, ignoreCooldown: Boolean = false): AutoEvent.Kind? {
+        val s = settings
+        while (shots.isNotEmpty() && now - shots.first() >= 60_000) shots.removeFirst()
+        return when {
+            fire > 0 || state == AutoState.CAPTURING -> AutoEvent.Kind.BUSY
+            !ignoreCooldown && now - lastFire < s.cooldownMs -> AutoEvent.Kind.COOLDOWN
+            sessionShots >= s.maxPerSession -> AutoEvent.Kind.LIMIT_SESSION
+            shots.size >= s.maxPerMinute -> AutoEvent.Kind.LIMIT_MINUTE
+            else -> null
+        }
+    }
+
+    /** A pessoa que fez disparar a última rajada (a caixa dela vai para a escolha da melhor foto). */
+    var lastTrigger: Box? = null
+        private set
+
+    private fun shoot(now: Long, track: Tracker.Track, kind: AutoEvent.Kind): Int {
+        val s = settings
+        val n = minOf(s.burst, s.maxPerSession - sessionShots)
+        lastFire = now
+        lastTrigger = track.predicted(now + leadMs)
+        if (test) {
+            state = AutoState.COOLDOWN
+            log(AutoEvent(now, AutoEvent.Kind.TEST_FIRE, track.id, "$n foto(s) seriam tiradas"))
+            return 0
+        }
+        repeat(n) { shots.addLast(now) }
+        sessionShots += n
+        state = AutoState.CAPTURING
+        log(AutoEvent(now, kind, track.id, "$n foto(s)"))
+        return n
     }
 
     /** Tempo que falta da pausa entre disparos, para mostrar na tela. */
@@ -236,6 +384,8 @@ class AutoEngine(settings: AutoSettings = AutoSettings(), private val log: (Auto
 
     companion object {
         const val MAX_ERRORS = 3
+        /** Até quanto tempo depois de cruzar ainda vale disparar para quem esperou a rajada anterior (se ainda couber na foto). */
+        const val WAIT_MS = 1500L
         /** O lado para onde vai quem cruza na "ida". */
         const val FORWARD_SIDE = -1
 
