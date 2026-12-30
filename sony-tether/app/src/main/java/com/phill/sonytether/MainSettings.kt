@@ -131,6 +131,18 @@ internal fun MainActivity.showSettings() {
         ), ui.wrap(4))
         addView(ui.row(R.drawable.ic_filter_list, "Analisar as fotos desta sessão agora", onClick = close { analyzeSession() }), ui.matchWidth(48, 8))
         addView(Switch(this@showSettings).apply {
+            text = "Ler o número de peito (corridas)"
+            isChecked = readBibs
+            setTextColor(Palette.TEXT)
+            setPadding(0, dp(12), 0, 0)
+            setOnCheckedChangeListener { _, on -> readBibs = on }
+        })
+        addView(ui.text(
+            "O número vai na miniatura (#1234), no começo do nome do arquivo enviado (1234_…) e na busca: Mostrar › Número de peito. " +
+                "Na galeria do QR, o atleta digita o número e vê só as fotos dele. Lido no tablet, sem internet.",
+            12f, Palette.TEXT3,
+        ), ui.wrap(4))
+        addView(Switch(this@showSettings).apply {
             text = "No modo cliente e na exibição, girar a tela conforme a foto"
             isChecked = autoRotate
             setTextColor(Palette.TEXT)

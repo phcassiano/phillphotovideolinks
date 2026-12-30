@@ -209,6 +209,16 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
 
     internal val eyes by lazy { EyeCheck(this) }
 
+    /** Corridas: lê o número de peito de cada foto (vai no nome do arquivo e na busca). */
+    internal var readBibs: Boolean
+        get() = prefs().getBoolean(KEY_READ_BIBS, true)
+        set(value) = prefs().edit().putBoolean(KEY_READ_BIBS, value).apply()
+
+    internal val bibReader by lazy { BibReader() }
+
+    /** Busca por número de peito na fileira de fotos (null = sem busca). Não mexe na galeria do cliente. */
+    internal var bibQuery: String? = null
+
     /** Análise da sessão inteira numa fila própria: as fotos novas da câmera não esperam por ela. */
     internal val analyzer = java.util.concurrent.Executors.newSingleThreadExecutor()
     internal var analyzing = false
@@ -612,6 +622,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             } else {
                 null
             }
+            val bibs = if (result != null && readBibs && photo.bibs.isEmpty()) runCatching { bibReader.read(result.original) }.getOrNull() else null
             main.post {
                 if (result == null) {
                     setStatus("Não foi possível abrir ${photo.name}")
@@ -623,6 +634,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 }
                 photo.width = result.width
                 photo.height = result.height
+                if (!bibs.isNullOrEmpty()) photo.bibs = bibs
                 val others = measure?.let { PhotoCheck.apply(photo, it, s.photos) }.orEmpty()
                 sessions.save(s)
                 if (shoot !== s) return@post
@@ -808,7 +820,9 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     // ---- Estrelas, favoritas e filtro ----
 
     /** As escondidas só aparecem no filtro "Escondidas". */
-    internal fun matches(p: SessionPhoto) = when (filter) {
+    internal fun matches(p: SessionPhoto) = matchesFilter(p) && bibQuery.let { it == null || Bibs.matches(p.bibs, it) }
+
+    internal fun matchesFilter(p: SessionPhoto) = when (filter) {
         FILTER_HIDDEN -> p.hidden
         1 -> !p.hidden && p.favorite
         2 -> !p.hidden && p.rating >= 3
@@ -993,7 +1007,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     internal fun analyzeSession() {
         if (analyzing) return
         val s = shoot
-        val pending = s.photos.filter { it.sharpness < 0 && !it.deleted && it.original != null }
+        val pending = s.photos.filter { (it.sharpness < 0 || (readBibs && it.bibs.isEmpty())) && !it.deleted && it.original != null }
         if (pending.isEmpty()) {
             val n = s.photos.count { it.rejected }
             Toast.makeText(this, "Todas já foram analisadas. $n separada(s).", Toast.LENGTH_LONG).show()
@@ -1003,9 +1017,15 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         pending.forEachIndexed { i, photo ->
             analyzer.execute {
                 val data = photo.original?.let { PhotoStore.readBytes(this, it) }
-                val bitmap = data?.let { PhotoStore.decodePreview(it, 1280) }
-                val measure = bitmap?.let { runCatching { PhotoCheck.measure(it, eyes) }.getOrNull() }
+                val bitmap = data?.let { PhotoStore.decodePreview(it, 2000) }
+                val measure = if (photo.sharpness < 0) bitmap?.let { runCatching { PhotoCheck.measure(it, eyes) }.getOrNull() } else null
+                val bibs = if (readBibs && photo.bibs.isEmpty()) bitmap?.let { runCatching { bibReader.read(it) }.getOrNull() } else null
+                bitmap?.recycle()
                 main.post {
+                    if (!bibs.isNullOrEmpty() && !photo.deleted) {
+                        photo.bibs = bibs
+                        updateMarks(photo)
+                    }
                     if (measure != null && !photo.deleted) {
                         PhotoCheck.apply(photo, measure, s.photos).forEach { updateMarks(it); autoUpload(it) }
                         updateMarks(photo)
@@ -1032,6 +1052,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
             if (!photo.edit.isEmpty) "✎" else null,
             if (photo.printed > 0) "🖨" else null,
             PhotoCheck.short(photo.issues),
+            Bibs.label(photo.bibs).ifEmpty { null },
         ).joinToString(" ")
         marks.text = text
         marks.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -1049,12 +1070,41 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
                 dialog.dismiss()
             }
             .setNeutralButton("Analisar a sessão") { _, _ -> analyzeSession() }
+            .setPositiveButton("Número de peito…") { _, _ -> searchBib() }
+            .show()
+    }
+
+    /** Corridas: mostra só as fotos de um número de peito. Vazio volta a mostrar todas. */
+    internal fun searchBib() {
+        val field = EditText(this).apply {
+            hint = "Ex.: 1234"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(bibQuery.orEmpty())
+            setSingleLine()
+        }
+        val read = shoot.photos.count { it.bibs.isNotEmpty() }
+        AlertDialog.Builder(this)
+            .setTitle("Número de peito")
+            .setMessage("$read de ${shoot.photos.size} fotos com número lido." + if (!readBibs) " A leitura está desligada nos Ajustes." else "")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(20), 0, dp(20), 0)
+                addView(field, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            })
+            .setPositiveButton("Buscar") { _, _ ->
+                bibQuery = field.text.toString().filter { it.isDigit() }.ifEmpty { null }
+                applyFilter()
+                bibQuery?.let { q -> Toast.makeText(this, "${visiblePhotos().size} foto(s) do número $q", Toast.LENGTH_SHORT).show() }
+            }
+            .setNeutralButton("Limpar") { _, _ ->
+                bibQuery = null
+                applyFilter()
+            }
             .show()
     }
 
     internal fun applyFilter() {
         for ((p, tile) in tiles) tile.frame.visibility = if (matches(p)) View.VISIBLE else View.GONE
-        filterButton.text = tileText("Mostrar", FILTERS[filter])
+        filterButton.text = tileText("Mostrar", bibQuery?.let { "Nº $it" + if (filter != 0) " · ${FILTERS[filter]}" else "" } ?: FILTERS[filter])
         updateCounter()
         refreshGallery()
     }
@@ -1064,6 +1114,8 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
     override val galleryTitle: String get() = shoot.name
 
     override fun items(): List<Pair<Int, String>> = galleryPhotos.map { it.number to it.name }
+
+    override fun bibs(number: Int): List<String> = galleryPhotos.firstOrNull { it.number == number }?.bibs.orEmpty()
 
     override fun photo(number: Int): ByteArray? = preparedUri(number)?.let { PhotoStore.readBytes(this, it) }
 
@@ -1253,6 +1305,7 @@ class MainActivity : Activity(), CameraSession.Listener, ZoomImageView.Listener,
         const val FILTER_GOOD = 5
         const val FILTER_REJECTED = 6
         const val KEY_AUTO_SELECT = "autoSelect"
+        const val KEY_READ_BIBS = "readBibs"
         const val KEY_EVENT_MODE = "eventMode"
         const val ALERT_TICK_MS = 30_000L
         const val KEY_TIPS_SHOWN = "tipsShown"

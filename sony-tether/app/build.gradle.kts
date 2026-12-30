@@ -13,8 +13,8 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 59
-        versionName = "0.27.0-beta"
+        versionCode = 60
+        versionName = "0.28.0-beta"
     }
 
     // Um APK por processador: cada um leva só as bibliotecas nativas do ML Kit (rostos e pose)
@@ -91,6 +91,8 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     // Revela Auto: acha a pessoa no quadro da câmera do celular, no aparelho (sem internet).
     implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
+    // Número de peito nas fotos de corrida: leitor de texto do Google, no aparelho (sem internet).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
     // Cliente FTP de verdade para testar o servidor do app.
     testImplementation("commons-net:commons-net:3.11.1")

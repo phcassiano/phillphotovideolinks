@@ -22,6 +22,7 @@ class GalleryServerTest {
         override fun thumbnail(number: Int) = byteArrayOf(9)
         override fun screen(number: Int) = byteArrayOf(7, number.toByte())
         override fun logo() = byteArrayOf(5)
+        override fun bibs(number: Int) = if (number == 2) listOf("1234") else emptyList()
     }).apply { start() }
 
     @After
@@ -42,6 +43,13 @@ class GalleryServerTest {
         assertTrue(html.contains("Maria &amp; &lt;Júlia&gt;"))
         assertTrue(html.contains("photo/2.jpg") && html.contains("photo/1.jpg"))
         assertTrue(html.contains("2 fotos"))
+    }
+
+    @Test
+    fun runnersCanSearchTheirBibNumber() {
+        val html = String(get(server.path).second)
+        assertTrue(html.contains("Seu número de peito"))
+        assertTrue(html.contains("data-b=\" 1234 \""))
     }
 
     @Test

@@ -410,7 +410,7 @@ internal fun MainActivity.saveBanlekFtp(on: Boolean, album: String, host: String
     val s = shoot
     live.getValue(LiveTarget.BANLEK).let { settings ->
         s.photos.filter { !it.deleted && settings.wants(it) }.forEach { p ->
-            settings.copy(p)?.let { banlek.enqueue("${s.id}/${p.number}", FotopExport.fileName(s.name, s.created, p.number), it.uri) }
+            settings.copy(p)?.let { banlek.enqueue("${s.id}/${p.number}", Bibs.fileName(p.bibs, FotopExport.fileName(s.name, s.created, p.number)), it.uri) }
         }
     }
     banlek.kick()

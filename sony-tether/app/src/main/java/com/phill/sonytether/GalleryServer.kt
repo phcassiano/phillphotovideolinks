@@ -44,6 +44,9 @@ class GalleryServer(private val source: Source) {
 
         /** Logo em PNG, se houver. */
         fun logo(): ByteArray?
+
+        /** Números de peito lidos na foto (corridas): o atleta busca o dele na galeria. */
+        fun bibs(number: Int): List<String> = emptyList()
     }
 
     /** Uma foto publicada sozinha (link /f/<código>): o nome do arquivo e quem lê os bytes (pode demorar). */
@@ -206,9 +209,20 @@ p{color:#a1a1ad;font-size:14px;margin:8px 20px 28px}
         val title = escape(source.galleryTitle)
         val brand = source.brand
         val studio = escape(brand.studio)
+        val withBibs = items.count { source.bibs(it.first).isNotEmpty() }
         val cards = items.joinToString("\n") { (number, name) ->
-            """<a href="photo/$number.jpg"><img loading="lazy" src="thumb/$number.jpg" alt="${escape(name)}"></a>"""
+            val bibs = source.bibs(number).joinToString(" ")
+            """<a href="photo/$number.jpg" data-b=" $bibs "><img loading="lazy" src="thumb/$number.jpg" alt="${escape(name)}"></a>"""
         }
+        // Corrida: o atleta digita o número de peito e a grade mostra só as fotos dele.
+        val search = if (withBibs == 0) "" else """<div class="bar"><input id="bib" inputmode="numeric" pattern="[0-9]*" placeholder="Seu número de peito" autocomplete="off"></div>
+<p class="hint" id="found" style="text-align:center"></p>
+<script>
+(function(){var i=document.getElementById('bib'),f=document.getElementById('found'),a=[].slice.call(document.querySelectorAll('.grid a'));
+function go(){var q=i.value.replace(/\D/g,'').replace(/^0+/,'');var n=0;a.forEach(function(e){var ok=!q||e.getAttribute('data-b').indexOf(' '+q+' ')>=0;e.style.display=ok?'':'none';if(ok)n++});
+f.textContent=q?(n?n+(n==1?' foto do número ':' fotos do número ')+q:'Nenhuma foto do número '+q+' ainda. Tente de novo daqui a pouco.'):'';}
+i.addEventListener('input',go);var h=location.hash.replace('#','');if(h){i.value=h;go();}})();
+</script>"""
         val empty = if (items.isEmpty()) "<p class=\"hint\">Ainda não há fotos aqui. Atualize a página daqui a pouco.</p>" else ""
         val logo = if (brand.hasLogo) "<img class=\"logo\" src=\"logo.png\" alt=\"$studio\">" else ""
         val contacts = listOfNotNull(
@@ -235,6 +249,7 @@ h1{margin:0;font-size:24px;font-weight:600;letter-spacing:-.01em}
 .btn{flex:1;text-align:center;background:linear-gradient(135deg,#e9b45a,#c98a2e);color:#1a1307;text-decoration:none;padding:13px;border-radius:12px;font-weight:600}
 .btn.alt{background:#1b1b21;color:#f2f2f5;border:1px solid #292931}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;padding:4px 18px 40px}
+#bib{flex:1;background:#1b1b21;color:#f2f2f5;border:1px solid #e9b45a;border-radius:12px;padding:13px;font-size:18px;text-align:center}
 .grid img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#1b1b21;border-radius:8px}
 footer{color:#6e6e7a;font-size:12px;text-align:center;padding:0 18px 28px}
 </style></head><body>
@@ -243,6 +258,7 @@ footer{color:#6e6e7a;font-size:12px;text-align:center;padding:0 18px 28px}
 ${if (contacts.isNotEmpty()) "<div class=\"chips\">$contacts</div>" else ""}</header>
 <div class="bar"><a class="btn" href="fotos.zip">Baixar todas (.zip)</a><a class="btn alt" href="./">Atualizar</a></div>
 $empty
+$search
 <div class="grid">
 $cards
 </div>

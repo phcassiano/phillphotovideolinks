@@ -102,6 +102,28 @@ As fotos saem em JPEG de qualidade 95, com o giro certo, em **9:16** (16:9 com o
   - Google Drive: pasta do DriveSync do evento.
   - Fotop: pasta "Fotop ao vivo".
 
+## Tela apagada enquanto armado
+
+Armado e 15 s sem ninguém tocar, a tela fica preta, com o brilho no mínimo e só um resumo pequeno
+(estado, fotos, última foto, último número de peito, bateria e temperatura). A detecção e as fotos
+continuam iguais. Um toque acende a tela, sem apertar nada por baixo. Desarmar, parar por segurança
+ou ligar a contagem manual do teste de campo mantém a tela acesa. Desliga em Mais › Apagar a tela.
+
+## Número de peito (`Bibs.kt`)
+
+Cada foto que vale (a melhor da rajada) passa pelo leitor de texto do Google, que roda no celular,
+sem internet. Fica o número maior da foto (o do peito) e os do mesmo tamanho, até 3 atletas;
+textos pequenos (patrocínio, placa, relógio), palavras e "10km" ficam de fora, e O/I lidos no lugar
+de 0/1 são corrigidos. As repetidas da rajada herdam o número. O número vai:
+
+- no começo do nome do arquivo enviado: `1234_Prova_20261230_0042.jpg` (dois atletas: `1234-567_…`);
+- na sessão, e daí na busca do modo fotógrafo (Mostrar › Número de peito);
+- na galeria do QR: o atleta digita o número e vê só as fotos dele (ou abre o link com `#1234`).
+
+O modo fotógrafo também lê o número das fotos da Sony quando elas chegam, e "Analisar a sessão"
+lê as que ficaram sem. Liga e desliga em Ajustes (modo fotógrafo) e em Envios (Auto). Número
+dobrado, tapado pelo braço ou de lado não sai: a foto continua na sessão, só sem número.
+
 ## Parada segura (`auto/AutoSafety.kt`, conferida a cada 2 s)
 
 O Auto desarma, toca um bipe e mostra o motivo numa faixa vermelha quando acontece qualquer uma

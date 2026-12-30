@@ -64,7 +64,7 @@ import java.util.concurrent.atomic.AtomicInteger
 // Parte da tela do fotógrafo (MainActivity): Mostrar ao cliente: galeria por QR, slideshow, sua marca, guia na tela e exibição em tela cheia.
 
 internal fun MainActivity.refreshGallery() {
-    galleryPhotos = visiblePhotos()
+    galleryPhotos = shoot.photos.asReversed().filter(::matchesFilter)
     slidePhotos = shoot.photos.filter { !it.hidden && (slideMode == 1 || it.favorite) && !(showOnlyGood && it.rejected) }
 }
 

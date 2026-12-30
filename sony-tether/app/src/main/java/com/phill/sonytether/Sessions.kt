@@ -52,6 +52,10 @@ class SessionPhoto(val number: Int, var name: String) {
     /** O fotógrafo disse que é boa: a seleção automática não marca mais. */
     var keep = false
 
+    /** Números de peito lidos na foto (corrida), do maior para o menor. */
+    @Volatile
+    var bibs: List<String> = emptyList()
+
     val rejected get() = issues != 0
 
     /** Tamanho da foto inteira, já de pé (0 enquanto não se sabe). */
@@ -100,6 +104,7 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                 .put("w", p.width).put("h", p.height)
                 .apply { if (p.sharpness >= 0) put("issues", p.issues).put("sharp", p.sharpness.toDouble()).put("hash", p.hash) }
                 .apply { if (p.keep) put("keep", true) }
+                .apply { if (p.bibs.isNotEmpty()) put("bibs", JSONArray(p.bibs)) }
                 .apply {
                     if (p.uploads.isNotEmpty()) put("uploads", JSONObject().apply {
                         p.uploads.forEach { (k, c) -> put(k, JSONObject().put("uri", c.uri.toString()).put("with", c.with).put("round", c.round)) }
@@ -141,6 +146,7 @@ class ShootSession(val id: String, val name: String, val folder: String, val cre
                     sharpness = p.optDouble("sharp", -1.0).toFloat()
                     hash = p.optLong("hash")
                     keep = p.optBoolean("keep")
+                    bibs = p.optJSONArray("bibs")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
                     edit = PhotoEdit.fromJson(p.optJSONObject("edit"))
                 }
             }

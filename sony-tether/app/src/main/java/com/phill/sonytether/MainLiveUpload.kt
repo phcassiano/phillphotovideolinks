@@ -163,7 +163,7 @@ internal fun MainActivity.autoUpload(photo: SessionPhoto) {
 internal fun MainActivity.removeLive(target: LiveTarget, photo: SessionPhoto) {
     val copy = photo.uploads.remove(target.id) ?: return
     if (target == LiveTarget.BANLEK) {
-        val name = FotopExport.fileName(shoot.name, shoot.created, photo.number)
+        val name = Bibs.fileName(photo.bibs, FotopExport.fileName(shoot.name, shoot.created, photo.number))
         val album = banlek.settings.album
         processor.execute { banlek.queue.cancel(album, name) }
     }
@@ -208,7 +208,7 @@ internal fun MainActivity.exportLive(target: LiveTarget, list: List<SessionPhoto
                 val out = if (w == edited.width && h == edited.height) edited else Bitmap.createScaledBitmap(edited, w, h, true).also { edited.recycle() }
                 // A cópia antiga sai (na pasta ao vivo, o nome igual substitui a foto na plataforma).
                 old?.let { PhotoStore.delete(this, it.uri) }
-                val name = FotopExport.fileName(s.name, s.created, photo.number)
+                val name = Bibs.fileName(photo.bibs, FotopExport.fileName(s.name, s.created, photo.number))
                 // O mesmo JPEG final vai para a pasta e, na Banlek, para a fila do FTP (sem reler o arquivo).
                 val jpeg = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, if (large) 93 else FotopExport.QUALITY, it) }.toByteArray()
                 val uri = PhotoStore.saveJpegBytes(this, target.folderFor(printFrame.title), name, jpeg)

@@ -40,6 +40,8 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.phill.sonytether.BibReader
+import com.phill.sonytether.Bibs
 import com.phill.sonytether.BuildConfig
 import com.phill.sonytether.CabineFilters
 import com.phill.sonytether.DiagLog
@@ -96,6 +98,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private var caps: AutoCamera.Capabilities? = null
     @Volatile private var detector = Detector.PERSON
     @Volatile private var person: PersonDetector? = null
+    private val bibReader by lazy { BibReader() }
     private val motion = MotionDetector()
     private var surfaceReady = false
     private var surfaceSize: android.util.Size? = null
@@ -115,6 +118,10 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private lateinit var bannerText: TextView
     private lateinit var editBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
+    private lateinit var dimView: FrameLayout
+    private lateinit var dimText: TextView
+    private var dimmed = false
+    private var lastTouch = 0L
 
     private var testMode = false
     private var frames = 0
@@ -126,6 +133,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private val recentSharpness = ArrayList<Float>()
     private val pending = HashMap<Int, MutableList<Pending>>()
     private var lastWarnings: List<String> = emptyList()
+    private var lastBibs: List<String> = emptyList()
+    private var lastPhotoAt = 0L
     private var lastSave = 0L
 
     private class Pending(val number: Int, val name: String, val uri: Uri, val sharpness: Float, val hash: Long, val width: Int, val height: Int)
@@ -182,7 +191,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         main.removeCallbacksAndMessages(null)
         camera?.release()
         camera = null
-        worker.execute { person?.close() }
+        worker.execute { person?.close(); if (prefs.getBoolean("bibs", true)) runCatching { bibReader.close() } }
         worker.shutdown()
         logWriter.shutdown()
     }
@@ -357,6 +366,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
 
     override fun onPhoto(jpeg: ByteArray, index: Int, burst: AutoCamera.Burst) {
         val trigger = burst.trigger as? Trigger ?: return
+        main.post { lastPhotoAt = SystemClock.elapsedRealtime() }
         if (index == 1 && burst.shutterAt > 0) {
             val latency = burst.shutterAt - trigger.frameTime
             main.post { report.latencies += latency }
@@ -420,9 +430,20 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         list.forEach { if (it.sharpness >= 0) recentSharpness += it.sharpness }
         while (recentSharpness.size > 60) recentSharpness.removeAt(0)
         val sendRejected = prefs.getBoolean("sendRejected", false)
+        val readBibs = prefs.getBoolean("bibs", true)
+        var burstBibs: List<String> = emptyList()
         for ((p, blurry, duplicate) in results) {
             val issues = (if (blurry) PhotoCheck.BLURRY else 0) or (if (duplicate) PhotoCheck.DUPLICATE else 0)
+            // Número de peito: lido nas fotos que valem (a melhor da rajada); as repetidas herdam.
+            if (readBibs && (issues == 0 || burstBibs.isEmpty())) {
+                val read = runCatching {
+                    PhotoStore.readBytes(this, p.uri)?.let { PhotoStore.decodePreview(it, 2000) }?.let { b -> bibReader.read(b).also { b.recycle() } }
+                }.getOrNull().orEmpty()
+                if (read.isNotEmpty()) burstBibs = read
+            }
+            val bibs = burstBibs
             val photo = SessionPhoto(p.number, p.name).apply {
+                this.bibs = bibs
                 original = p.uri
                 sharpness = p.sharpness
                 hash = p.hash
@@ -433,7 +454,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
                 report.shots += AutoReport.Shot(burstId, blurry, duplicate)
                 saveSession()
             }
-            if (issues == 0 || sendRejected) send(p)
+            if (issues == 0 || sendRejected) send(p, bibs)
+            if (bibs.isNotEmpty()) main.post { lastBibs = bibs }
         }
     }
 
@@ -442,12 +464,12 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             .firstOrNull { it.id == id }
     }?.let { CabineFilters.look(it) }
 
-    private fun send(p: Pending) {
+    private fun send(p: Pending, bibs: List<String>) {
         val banlekOn = prefs.getBoolean("banlek", false) && banlek.settings.ready
         val driveOn = prefs.getBoolean("drive", false)
         val fotopOn = prefs.getBoolean("fotop", false)
         if (!banlekOn && !driveOn && !fotopOn) return
-        val name = FotopExport.fileName(session.name, session.created, p.number)
+        val name = Bibs.fileName(bibs, FotopExport.fileName(session.name, session.created, p.number))
         val look = selectedLook()
         var bytes: ByteArray? = null
         var uri = p.uri
@@ -476,6 +498,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         when (e.kind) {
             AutoEvent.Kind.TEST_FIRE -> if (::lineView.isInitialized) lineView.flash(test = true)
             AutoEvent.Kind.STOP -> {
+                wake()
                 showBanner("Revela Auto parou: ${e.detail}. Resolva e toque em ARMAR de novo.")
                 alarm()
             }
@@ -509,6 +532,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             if (isDestroyed) return
             safety()
             updateState()
+            autoDim()
             main.postDelayed(this, 2000)
         }
     }
@@ -598,6 +622,50 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         if (::banner.isInitialized && engine.state != AutoState.STOPPED) banner.visibility = View.GONE
     }
 
+    // --- Tela apagada enquanto armado ----------------------------------------------------------
+
+    /**
+     * Armado e sem ninguém mexer por [DIM_AFTER_MS]: a tela fica preta, com o brilho no mínimo e
+     * só um resumo pequeno. A tela é o que mais esquenta e gasta bateria no tripé ao sol. A
+     * detecção e as fotos continuam iguais. Um toque acende (e não aperta nada por baixo).
+     */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        lastTouch = SystemClock.elapsedRealtime()
+        if (dimmed) {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) wake()
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun autoDim() {
+        if (!::dimView.isInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        if (dimmed && !engine.armed) wake()
+        // Na contagem manual do teste de campo a tela fica acesa (o botão "+1 real" precisa responder no primeiro toque).
+        if (!dimmed && engine.armed && prefs.getBoolean("dim", true) && !prefs.getBoolean("manualCount", false) && now - lastTouch >= DIM_AFTER_MS) dim()
+        if (dimmed) {
+            val ago = if (lastPhotoAt > 0) " · última foto há ${AutoReport.duration(now - lastPhotoAt)}" else ""
+            dimText.text = "${engine.state.label.uppercase()} · ${photosSaved.get()} fotos$ago" +
+                (if (lastBibs.isNotEmpty()) " · ${Bibs.label(lastBibs)}" else "") +
+                (lastReading?.let { r -> "\nbateria ${r.batteryPercent}% · ${r.batteryTempC?.toInt() ?: "?"} °C" } ?: "") +
+                "\n\nToque para acender"
+        }
+    }
+
+    private fun dim() {
+        dimmed = true
+        dimView.visibility = View.VISIBLE
+        window.attributes = window.attributes.apply { screenBrightness = 0.01f }
+    }
+
+    private fun wake() {
+        dimmed = false
+        lastTouch = SystemClock.elapsedRealtime()
+        if (::dimView.isInitialized) dimView.visibility = View.GONE
+        window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+    }
+
     // --- Armar ---------------------------------------------------------------------------------
 
     private fun toggleArm() {
@@ -617,6 +685,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         }
         if (lineView.editing) setEditing(false)
         banner.visibility = View.GONE
+        lastTouch = now
         engine.arm(now, testMode)
         updateState()
     }
@@ -782,6 +851,12 @@ class AutoActivity : Activity(), AutoCamera.Listener {
                 setOnClickListener { setEditing(false) }
             })
         }
+        dimText = ui.text("", 13f, 0xFF5A5A5A.toInt()).apply { gravity = Gravity.CENTER }
+        dimView = FrameLayout(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            visibility = View.GONE
+            addView(dimText, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(0xFF000000.toInt())
             addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
@@ -790,6 +865,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(18); if (portrait) marginEnd = dp(96) })
             addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { topMargin = dp(86); marginStart = dp(16); marginEnd = dp(110) })
             // No meio, em cima: as pontas da linha e os cantos da zona ficam livres para arrastar.
+            addView(dimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(editBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { topMargin = dp(100); marginStart = dp(16); marginEnd = dp(110) })
         })
         updateState()
@@ -1044,6 +1120,9 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             }
             toggle("Google Drive (pasta do DriveSync › ${LiveTarget.eventFolder(session.name)})", prefs.getBoolean("drive", false)) { prefs.edit().putBoolean("drive", it).apply() }
             toggle("Fotop (pasta “${LiveTarget.FOTOP.folder}”)", prefs.getBoolean("fotop", false)) { prefs.edit().putBoolean("fotop", it).apply() }
+            heading("Número de peito")
+            toggle("Ler o número de peito de cada foto", prefs.getBoolean("bibs", true)) { prefs.edit().putBoolean("bibs", it).apply() }
+            note("Vai no começo do nome do arquivo enviado (1234_…) e na busca do modo fotógrafo e da galeria do QR. Lido no celular, sem internet.")
             heading("Seleção automática")
             toggle("Enviar também as tremidas e as repetidas da rajada", prefs.getBoolean("sendRejected", false)) { prefs.edit().putBoolean("sendRejected", it).apply() }
             note("Desligado (recomendado): de cada rajada vai a mais nítida, e as tremidas ficam só no celular.")
@@ -1109,6 +1188,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
                 updateState()
             }
             note("Toque a cada cruzamento real que você vir. O relatório compara com o que o Auto fotografou.")
+            toggle("Apagar a tela 15 s depois de armar", prefs.getBoolean("dim", true)) { prefs.edit().putBoolean("dim", it).apply() }
+            note("Economiza bateria e esquenta bem menos ao sol. Continua detectando e fotografando; um toque acende a tela.")
             addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico") { showDiagnostics() }, ui.matchWidth(48, 14))
             addView(ui.row(R.drawable.ic_key, "Chave de ativação") { askForKey() }, ui.matchWidth(48, 8))
             addView(ui.row(R.drawable.ic_photo_camera, "Trocar de modo (Revela ou Cabine)") { HomeActivity.switchMode(this@AutoActivity) }, ui.matchWidth(48, 8))
@@ -1177,5 +1258,6 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     private companion object {
         const val REQ_CAMERA = 41
         const val EXPORT_PX = 3000
+        const val DIM_AFTER_MS = 15_000L
     }
 }
