@@ -173,6 +173,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     override fun onResume() {
         super.onResume()
         banlek.kick()
+        refreshPresetLabel()
         openCamera()
     }
 
@@ -459,18 +460,36 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         }
     }
 
-    private fun selectedLook() = prefs.getString("preset", "original")?.let { id ->
-        (CabineFilters.ALL + presets.all().map { CabineFilters.Filter("preset:${it.file}", it.preset.name, it.preset) })
-            .firstOrNull { it.id == id }
-    }?.let { CabineFilters.look(it) }
+    private fun filters() = CabineFilters.ALL + presets.all().map { CabineFilters.Filter("preset:${it.file}", it.preset.name, it.preset) }
+
+    /**
+     * O preset do Auto. Sem escolha própria, vale o preset ativo do modo fotógrafo: quem já importou
+     * o preset do Lightroom lá não precisa escolher de novo aqui.
+     */
+    private fun presetId(): String = prefs.getString("preset", null)
+        ?: presets.activeFile?.let { "preset:$it" }
+        ?: "original"
+
+    private fun selectedFilter() = presetId().let { id -> filters().firstOrNull { it.id == id } }
+
+    private fun selectedLook() = selectedFilter()?.let { CabineFilters.look(it) }
+
+    /** Nome do preset para o painel (lido do disco só quando a escolha muda, não a cada 2 s). */
+    private var presetLabel: String? = null
+
+    private fun refreshPresetLabel() {
+        presetLabel = selectedFilter()?.takeIf { it.id != "original" }?.name
+        updateState()
+    }
 
     private fun send(p: Pending, bibs: List<String>) {
         val banlekOn = prefs.getBoolean("banlek", false) && banlek.settings.ready
         val driveOn = prefs.getBoolean("drive", false)
         val fotopOn = prefs.getBoolean("fotop", false)
-        if (!banlekOn && !driveOn && !fotopOn) return
         val name = Bibs.fileName(bibs, FotopExport.fileName(session.name, session.created, p.number))
         val look = selectedLook()
+        // Sem envio ligado e sem preset, nada a fazer; com preset, a foto sai com ele em "Com preset".
+        if (!banlekOn && !driveOn && !fotopOn && look == null) return
         var bytes: ByteArray? = null
         var uri = p.uri
         if (look != null) {
@@ -599,6 +618,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             r?.batteryTempC?.let { "${it.toInt()} °C" },
             r?.freeBytes?.takeIf { it >= 0 }?.let { "${it / (1024 * 1024 * 1024)} GB livres" },
             network(),
+            presetLabel?.let { "preset $it" },
         ).joinToString(" · ")
         warnings.text = lastWarnings.joinToString(" · ")
         warnings.visibility = if (lastWarnings.isEmpty()) View.GONE else View.VISIBLE
@@ -891,13 +911,65 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             setPadding(dp(22), dp(4), dp(22), dp(12))
             build()
         }
-        AlertDialog.Builder(this)
+        openSheet = AlertDialog.Builder(this)
             .setTitle(title)
             .setView(ScrollView(this).apply { addView(column) })
             .setPositiveButton("Fechar", null)
             .setOnDismissListener { onClose(); updateState() }
             .show()
     }
+
+    private var openSheet: AlertDialog? = null
+
+    // --- Preset do Lightroom -------------------------------------------------------------------
+
+    private fun importPresets() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_PRESETS)
+    }
+
+    @Deprecated("startActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PRESETS || resultCode != RESULT_OK || data == null) return
+        val uris = data.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } } ?: listOfNotNull(data.data)
+        worker.execute {
+            var failed = 0
+            val found = ArrayList<PresetLibrary.Entry>()
+            for (uri in uris) {
+                val bytes = PhotoStore.readBytes(this, uri)
+                val got = bytes?.let { runCatching { presets.import(displayName(uri), it) }.getOrNull() }.orEmpty()
+                if (got.isEmpty()) failed++ else found += got
+            }
+            main.post {
+                val last = found.lastOrNull()
+                // O último importado já fica escolhido para as próximas fotos.
+                last?.let { prefs.edit().putString("preset", "preset:${it.file}").apply(); refreshPresetLabel() }
+                val message = when {
+                    last == null -> "Não reconheci como preset do Lightroom (.xmp, .lrtemplate, .dng ou .zip)."
+                    found.size == 1 -> "Preset \"${last.preset.name}\" importado e escolhido: as próximas fotos já saem com ele."
+                    else -> "${found.size} presets importados. Escolhido: \"${last.preset.name}\"."
+                } + if (last != null && failed > 0) " $failed arquivo(s) não reconhecido(s)." else ""
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                if (last != null) {
+                    DiagLog.add("auto: preset importado ${last.preset.name}")
+                    openSheet?.dismiss()
+                    showUploadSettings()
+                }
+            }
+        }
+    }
+
+    private fun displayName(uri: Uri): String =
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: uri.lastPathSegment ?: "preset"
+
 
     private fun LinearLayout.heading(text: String) = addView(ui.text(text, 14f, Palette.GOLD, bold = true), ui.wrap(16))
     private fun LinearLayout.note(text: String, color: Int = Palette.TEXT3) = addView(ui.text(text, 12f, color), ui.wrap(4))
@@ -1105,13 +1177,15 @@ class AutoActivity : Activity(), AutoCamera.Listener {
     }
 
     private fun showUploadSettings() {
-        val filters = CabineFilters.ALL + presets.all().map { CabineFilters.Filter("preset:${it.file}", it.preset.name, it.preset) }
+        val filters = filters()
         sheet("Envios e preset", {
             heading("Preset em cada foto")
-            choice(filters.map { it.name }, filters.indexOfFirst { it.id == prefs.getString("preset", "original") }.coerceAtLeast(0)) {
+            choice(filters.map { it.name }, filters.indexOfFirst { it.id == presetId() }.coerceAtLeast(0)) {
                 prefs.edit().putString("preset", filters[it].id).apply()
+                refreshPresetLabel()
             }
-            note("Os presets do Lightroom importados no Revela aparecem aqui. O original fica sempre guardado na sessão.")
+            addView(ui.row(R.drawable.ic_upload_file, "Importar preset do Lightroom (.xmp, .zip, .dng)…") { importPresets() }, ui.matchWidth(48, 8))
+            note("O preset importado já fica escolhido: cada foto boa sai com ele na pasta \"Com preset\" da sessão, e é essa versão que vai para a Banlek, o Drive e a Fotop. O original fica sempre guardado. Os presets importados no modo fotógrafo e na Cabine também aparecem aqui.")
             heading("Para onde vai")
             val st = banlek.settings
             toggle("Banlek: álbum ${st.album.ifBlank { "(sem álbum)" }}", prefs.getBoolean("banlek", false)) { on ->
@@ -1259,5 +1333,6 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         const val REQ_CAMERA = 41
         const val EXPORT_PX = 3000
         const val DIM_AFTER_MS = 15_000L
+        const val REQUEST_PRESETS = 41
     }
 }

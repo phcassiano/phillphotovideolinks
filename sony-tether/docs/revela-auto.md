@@ -102,6 +102,12 @@ As fotos saem em JPEG de qualidade 95, com o giro certo, em **9:16** (16:9 com o
   - Google Drive: pasta do DriveSync do evento.
   - Fotop: pasta "Fotop ao vivo".
 
+
+**Preset do Lightroom.** Em Envios › Importar preset do Lightroom (.xmp, .zip com vários, .dng ou
+.lrtemplate). O último importado já fica escolhido, e o painel de cima mostra "preset <nome>". Cada
+foto boa sai com ele (3000 px) na pasta `Com preset` da sessão, mesmo sem envio ligado, e é essa
+versão que vai para a Banlek, o Drive e a Fotop; o original fica sempre guardado. Se o Auto nunca
+teve um preset escolhido, ele usa o preset ativo do modo fotógrafo.
 ## Tela apagada enquanto armado
 
 Armado e 15 s sem ninguém tocar, a tela fica preta, com o brilho no mínimo e só um resumo pequeno
