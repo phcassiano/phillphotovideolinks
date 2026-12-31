@@ -158,6 +158,11 @@ class BoothSettings(context: Context) {
         prefs.edit().apply { if (text.isBlank() || text.trim() == theme.text) remove("text.${theme.id}") else putString("text.${theme.id}", text.trim()) }.apply()
     }
 
+    /** O convidado escolhe na tela inicial entre tirinha e 10×15 (e quantas fotos). */
+    var guestPicksLayout: Boolean
+        get() = prefs.getBoolean("guestPicksLayout", true)
+        set(v) = prefs.edit().putBoolean("guestPicksLayout", v).apply()
+
     var countdown: Int
         get() = prefs.getInt("countdown", 3)
         set(v) = prefs.edit().putInt("countdown", v.coerceIn(1, 10)).apply()

@@ -106,6 +106,9 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     /** Formato desta sessão (tirinha ou 10×15), lido dos ajustes ao voltar ao início. */
     private var layout = BoothLayout.STRIP
 
+    /** Segundos de contagem desta sessão (o convidado pode trocar na preparação). */
+    private var timer = 3
+
     /** Câmera desta sessão: começa na dos ajustes, o convidado pode virar na preparação. */
     private var front = true
 
@@ -465,6 +468,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         theme = settings.theme
         layout = settings.layout
         front = settings.frontCamera
+        timer = settings.countdown
         history.clear()
         guide.aspect = layout.aspect
         style = StripStyle(text = BoothTheme.fill(settings.text(theme), event, today))
@@ -539,19 +543,32 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 setPadding(dp(16), dp(8), dp(16), dp(8))
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(18) })
         }
-        info.addView(cta, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (portrait) 26 else 36) })
 
-        if (layout.isStrip) {
-            // Quantas fotos na tirinha: o convidado decide (3 deixa mais espaço para o texto).
-            info.addView(ui.text("QUANTAS FOTOS?", 13f, Palette.TEXT3, bold = true).apply { letterSpacing = 0.12f; gravity = align }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(28) })
-            info.addView(chips(listOf("3 fotos", "4 fotos"), if (layout == BoothLayout.STRIP3) 0 else 1) { i ->
-                layout = if (i == 0) BoothLayout.STRIP3 else BoothLayout.STRIP
-                refreshSample()
-                (steps.getChildAt(0) as LinearLayout).let { (it.getChildAt(1) as TextView).text = "Faça ${layout.shots} fotos" }
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = align })
+        if (settings.guestPicksLayout) {
+            // Formato e quantidade, escolhidos pelo convidado; a tirinha de exemplo muda na hora.
+            val choices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = align }
+            fun label(t: String, top: Int) = choices.addView(ui.text(t, 13f, Palette.TEXT3, bold = true).apply { letterSpacing = 0.12f; gravity = align }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
+            fun rebuild() {
+                choices.removeAllViews()
+                label("FORMATO", 0)
+                choices.addView(chips(listOf("Tirinha", "Foto 10×15"), if (layout.isStrip) 0 else 1) { i ->
+                    layout = if (i == 0) BoothLayout.STRIP else BoothLayout.GRID
+                    sessionChanged(refreshSampleFn = { refreshSample() }, steps = steps)
+                    choices.post { rebuild() }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = align })
+                label("QUANTAS FOTOS?", 20)
+                val options = if (layout.isStrip) listOf(BoothLayout.STRIP3 to "3 fotos", BoothLayout.STRIP to "4 fotos")
+                else listOf(BoothLayout.SINGLE to "1 foto grande", BoothLayout.GRID to "4 fotos")
+                choices.addView(chips(options.map { it.second }, options.indexOfFirst { it.first == layout }.coerceAtLeast(0)) { i ->
+                    layout = options[i].first
+                    sessionChanged(refreshSampleFn = { refreshSample() }, steps = steps)
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = align })
+            }
+            rebuild()
+            info.addView(choices, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(24) })
         }
         if (settings.guestPicksTheme) {
-            info.addView(ui.text("TEMA DA TIRINHA", 13f, Palette.TEXT3, bold = true).apply { letterSpacing = 0.12f; gravity = align }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(32) })
+            info.addView(ui.text("TEMA", 13f, Palette.TEXT3, bold = true).apply { letterSpacing = 0.12f; gravity = align }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
             info.addView(chips(BoothTheme.ALL.map { it.name }, BoothTheme.ALL.indexOf(theme), { i -> swatch(BoothTheme.ALL[i].paper).apply { layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)) } }) { i ->
                 theme = BoothTheme.ALL[i]
                 style = style.copy(text = BoothTheme.fill(settings.text(theme), event, today))
@@ -560,6 +577,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = align })
         }
 
+        // Botão depois das escolhas: o convidado decide formato e tema e então entra.
+        info.addView(cta, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (portrait) 26 else 32) })
         val layout = LinearLayout(this).apply {
             orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -590,6 +609,17 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 true
             }
         }, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(10), dp(10)) })
+    }
+
+    /** O convidado trocou o formato: guia da câmera, tirinha de exemplo e o texto do passo 1. */
+    private fun sessionChanged(refreshSampleFn: () -> Unit, steps: LinearLayout) {
+        guide.aspect = layout.aspect
+        refreshSampleFn()
+        (steps.getChildAt(0) as LinearLayout).let { box ->
+            (box.getChildAt(1) as TextView).text = if (shots == 1) "Faça a sua foto" else "Faça $shots fotos"
+            (box.getChildAt(2) as TextView).text = "com contagem e pose"
+        }
+        (steps.getChildAt(1) as LinearLayout).let { (it.getChildAt(1) as TextView).text = "Monte a ${layout.noun}" }
     }
 
     private fun enter() {
@@ -743,6 +773,15 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 gravity = Gravity.CENTER_HORIZONTAL
                 addView(big("Todo mundo no quadro?", 36f))
                 addView(big("Só sai na foto o que está dentro do retângulo dourado", 17f, Palette.TEXT, bold = false), ui.wrap(4))
+                // Timer: quanto tempo cada contagem dura. Depois é tudo sozinho, foto atrás de foto.
+                addView(LinearLayout(this@BoothActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    addView(ui.text("Timer", 17f, Palette.GOLD, bold = true), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
+                    val opts = listOf(3, 5, 10)
+                    addView(chips(opts.map { "$it s" }, opts.indexOf(timer).coerceAtLeast(0)) { timer = opts[it] })
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14); gravity = Gravity.CENTER_HORIZONTAL })
+                addView(big(if (shots == 1) "Toque em Começar: conta e fotografa." else "Toque em Começar: conta, fotografa e já conta a próxima, sozinho, até a ${shots}ª.", 15f, Palette.TEXT2, bold = false), ui.wrap(10))
             }), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
             addView(View(this@BoothActivity), LinearLayout.LayoutParams(1, 0, 1f))
             addView(glass(LinearLayout(this@BoothActivity).apply {
@@ -857,7 +896,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         poseLabel.text = if (shots == 1) "SUA FOTO" else "FOTO ${index + 1} DE $shots"
         poseText.text = pose(index)
         refreshThumbs()
-        var n = settings.countdown
+        var n = timer
         val step = object : Runnable {
             override fun run() {
                 if (screen != Screen.SHOOT) return
@@ -925,7 +964,10 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         }
     }
 
-    /** Depois de cada foto: dá para refazer só ela; senão segue sozinho. */
+    /**
+     * Depois de cada foto: mostra rapidinho e já conta a próxima, sem precisar tocar. Enquanto
+     * mostra, dá para refazer só essa; na última segue sozinho para a montagem.
+     */
     private fun offerRedo() {
         val last = index == shots - 1
         afterShot.removeAllViews()
@@ -934,20 +976,16 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             photos[index] = null
             jpegs[index] = null
             shootNext()
-        })
-        afterShot.addView(button(if (last) "Montar a ${layout.noun}" else "Próxima") {
-            main.removeCallbacks(advance)
-            advance.run()
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+        }.apply { textSize = 19f; setPadding(dp(24), dp(12), dp(24), dp(12)) })
         afterShot.visibility = View.VISIBLE
         poseLabel.text = when {
             last && shots == 1 -> "FOTO PRONTA"
             last -> "AS $shots FOTOS ESTÃO PRONTAS"
             else -> "FOTO ${index + 1} DE $shots PRONTA"
         }
-        poseText.text = if (last) "Ficou ótimo!" else "Próxima: ${pose(index + 1)}"
+        poseText.text = if (last) "Ficou ótimo!" else "Agora: ${pose(index + 1)}"
         main.removeCallbacks(advance)
-        main.postDelayed(advance, if (last) 6000 else 3500)
+        main.postDelayed(advance, if (last) NEXT_LAST_MS else NEXT_MS)
     }
 
     private val advance = Runnable {
@@ -1503,6 +1541,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         heading("Tema padrão")
         col.addView(chips(BoothTheme.ALL.map { it.name }, themePick) { themePick = it }, ui.wrap(6))
         val guestTheme = toggle("O convidado pode trocar o tema", settings.guestPicksTheme)
+        val guestLayout = toggle("O convidado escolhe tirinha ou 10×15", settings.guestPicksLayout)
         heading("Texto e poses do tema padrão")
         note("Use {evento} e {data}. As poses aparecem uma por foto (uma por linha).")
         val textField = field(settings.text(settings.theme), "Texto da tirinha")
@@ -1525,7 +1564,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         note("Sem senha, qualquer um abre estes ajustes segurando o nome do evento, e o pagamento é confirmado segurando o botão.")
         heading("Impressão")
         val autoPrintT = toggle("Imprimir sozinho ao terminar", settings.autoPrint)
-        note("Formato")
+        note("Formato que aparece primeiro (com a opção do convidado ligada, ele pode trocar)")
         var layoutPick = settings.layout.ordinal
         col.addView(chips(BoothLayout.values().map { it.label }, layoutPick) { layoutPick = it }, ui.wrap(6))
         note("Tirinha: como sai na impressora (vale só para a tirinha; o 10×15 sai sempre numa folha 10×15)")
@@ -1562,6 +1601,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 val t = BoothTheme.ALL[themePick]
                 settings.themeId = t.id
                 settings.guestPicksTheme = guestTheme.isChecked
+                settings.guestPicksLayout = guestLayout.isChecked
                 settings.setText(t, textField.text.toString())
                 settings.posesOn = posesOn.isChecked
                 settings.setPoses(t, posesField.text.toString())
@@ -1654,6 +1694,10 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     companion object {
         private const val REQUEST_CAMERA = 51
         const val STRIP_WIDTH = 900
+
+        /** Pausa entre uma foto e a contagem da próxima (dá para ver a foto e se arrumar). */
+        const val NEXT_MS = 1800L
+        const val NEXT_LAST_MS = 2200L
 
         /** 10×15 a 300 dpi: 1200 × 1800. */
         const val POSTCARD_WIDTH = 1200
