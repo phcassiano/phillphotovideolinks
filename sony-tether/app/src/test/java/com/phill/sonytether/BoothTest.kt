@@ -181,8 +181,22 @@ class BoothTest {
         val root = activity.window.decorView
         save(root, File(dir, "tirinha-1-inicio.png"))
 
-        // Personalização com 4 fotos (de mentira).
         val photos = BoothActivity::class.java.getDeclaredField("photos").apply { isAccessible = true }.get(activity) as Array<Bitmap?>
+        fun field(name: String) = BoothActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+        // Hora das fotos: 2 prontas, contagem da 3ª (a câmera não existe aqui; o fundo fica escuro).
+        call(activity, "startShooting")
+        field("shooting").set(activity, true)
+        photos[0] = shots[0]
+        photos[1] = shots[1]
+        field("index").set(activity, 2)
+        call(activity, "refreshThumbs")
+        (field("poseLabel").get(activity) as android.widget.TextView).text = "FOTO 3 DE 4"
+        (field("poseText").get(activity) as android.widget.TextView).text = "Agora uma careta!"
+        (field("countText").get(activity) as android.widget.TextView).apply { text = "2"; visibility = View.VISIBLE }
+        save(root, File(dir, "tirinha-0-fotos.png"))
+
+        // Personalização com 4 fotos (de mentira).
         shots.forEachIndexed { i, b -> photos[i] = b }
         call(activity, "showCustomize")
         Thread.sleep(1500)

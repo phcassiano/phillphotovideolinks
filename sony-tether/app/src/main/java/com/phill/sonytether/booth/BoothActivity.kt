@@ -122,7 +122,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         override fun run() {
             if (screen == Screen.DELIVER) {
                 val left = settings.returnSeconds - ((SystemClock.elapsedRealtime() - lastTouch) / 1000).toInt()
-                returnLabel?.text = "Volta para o início em ${left.coerceAtLeast(0)} s"
+                returnLabel?.text = "Volta para o início em ${left.coerceAtLeast(0)} s · toque para continuar aqui"
+                returnBar?.scaleX = (left.toFloat() / settings.returnSeconds).coerceIn(0f, 1f)
                 if (left <= 0) {
                     goHome()
                     return
@@ -270,38 +271,89 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         ui.text(text, sp, color, bold).apply { gravity = Gravity.CENTER }
 
     /** Botão grande de festa: dá para acertar de longe e com pressa. */
-    private fun button(text: String, primary: Boolean = true, onClick: () -> Unit) = TextView(this).apply {
+    private fun button(text: String, primary: Boolean = true, icon: Int? = null, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
         textSize = 24f
         typeface = ui.medium
         gravity = Gravity.CENTER
-        setTextColor(if (primary) 0xFF1A1307.toInt() else Color.WHITE)
+        val ink = if (primary) 0xFF1A1307.toInt() else Color.WHITE
+        setTextColor(ink)
         setPadding(dp(30), dp(18), dp(30), dp(18))
-        minWidth = dp(220)
+        minWidth = dp(200)
+        // Ícone colado ao texto (não na borda): fica junto mesmo no botão largo.
+        icon?.let {
+            val d = getDrawable(it)!!.mutate().apply { setBounds(0, 0, dp(28), dp(28)); setTint(ink) }
+            val align = if (android.os.Build.VERSION.SDK_INT >= 29) android.text.style.DynamicDrawableSpan.ALIGN_CENTER else android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM
+            this.text = android.text.SpannableString("  \u2009 $text").apply { setSpan(android.text.style.ImageSpan(d, align), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        }
         background = ui.ripple(ui.rounded(if (primary) Palette.GOLD else 0xCC2E2E2E.toInt(), 40, if (primary) null else 0x66FFFFFF), 40)
         isClickable = true
         setOnClickListener { onClick() }
     }
 
-    private fun chips(options: List<String>, selected: Int, onPick: (Int) -> Unit): View {
+    /** Texto sobre a câmera: numa pílula escura, legível em qualquer fundo. */
+    private fun glass(view: View, radius: Int = 28) = FrameLayout(this).apply {
+        background = ui.rounded(0xA6000000.toInt(), radius)
+        setPadding(dp(22), dp(12), dp(22), dp(12))
+        addView(view)
+    }
+
+    /** As 3 etapas do convidado (fotos, monte, leve), com a atual em destaque: ele sabe quanto falta. */
+    private fun stepper(current: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = ui.rounded(0x99000000.toInt(), 24)
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        listOf("Fotos", "Monte", "Leve").forEachIndexed { i, label ->
+            val on = i == current
+            val done = i < current
+            addView(LinearLayout(this@BoothActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(14), dp(6))
+                if (on) background = ui.rounded(Palette.GOLD, 20)
+                addView(TextView(this@BoothActivity).apply {
+                    text = if (done) "✓" else "${i + 1}"
+                    textSize = 13f
+                    typeface = ui.medium
+                    gravity = Gravity.CENTER
+                    setTextColor(if (on) Palette.GOLD else 0xFF1A1307.toInt())
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(if (on) 0xFF1A1307.toInt() else if (done) Palette.GOLD else 0xFF8A8A8A.toInt())
+                    }
+                }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                addView(ui.text(label, 16f, if (on) 0xFF1A1307.toInt() else if (done) Palette.TEXT else Palette.TEXT2, bold = on), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+            })
+        }
+    }
+
+    /** Opções em pílulas; [leading] põe uma amostra (cor do papel, prévia do efeito) antes do nome. */
+    private fun chips(options: List<String>, selected: Int, leading: ((Int) -> View?)? = null, onPick: (Int) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun paint() {
             for (i in 0 until row.childCount) {
-                val on = row.getChildAt(i).tag == selectedHolder[row]
-                (row.getChildAt(i) as TextView).apply {
-                    setTextColor(if (on) 0xFF1A1307.toInt() else Palette.TEXT)
-                    background = ui.rounded(if (on) Palette.GOLD else Palette.ROW, 24)
-                }
+                val chip = row.getChildAt(i) as LinearLayout
+                val on = chip.tag == selectedHolder[row]
+                chip.background = ui.ripple(ui.rounded(if (on) Palette.GOLD else Palette.ROW, 26, if (on) null else Palette.STROKE), 26)
+                (chip.getChildAt(chip.childCount - 1) as TextView).setTextColor(if (on) 0xFF1A1307.toInt() else Palette.TEXT)
             }
         }
         selectedHolder[row] = selected
         options.forEachIndexed { i, label ->
-            row.addView(TextView(this).apply {
-                text = label
+            row.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 tag = i
-                textSize = 18f
-                typeface = ui.medium
-                setPadding(dp(18), dp(12), dp(18), dp(12))
+                val lead = leading?.invoke(i)
+                setPadding(dp(if (lead != null) 8 else 20), dp(8), dp(20), dp(8))
+                minimumHeight = dp(52)
+                lead?.let { addView(it) }
+                addView(TextView(this@BoothActivity).apply {
+                    text = label
+                    textSize = 18f
+                    typeface = ui.medium
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (lead != null) marginStart = dp(10) })
                 setOnClickListener {
                     selectedHolder[row] = i
                     paint()
@@ -314,6 +366,48 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             isHorizontalScrollBarEnabled = false
             addView(row)
         }
+    }
+
+    private fun swatch(color: Int) = View(this).apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(color)
+            setStroke(dp(1), 0x66FFFFFF)
+        }
+        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+    }
+
+    /** Fotos de mostra para a tirinha de exemplo da tela inicial, nas cores do tema. */
+    private val samples = HashMap<String, List<Bitmap>>()
+
+    private fun samplePhotos(t: BoothTheme): List<Bitmap> = samples.getOrPut(t.id) {
+        (0 until 4).map { k ->
+            val b = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            c.drawPaint(Paint().apply {
+                shader = android.graphics.LinearGradient(0f, 0f, 320f, 240f, t.accent, t.paper, android.graphics.Shader.TileMode.CLAMP)
+                alpha = 255
+            })
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55FFFFFF }
+            val offs = listOf(0f, 18f, -14f, 8f)[k]
+            for (i in 0 until 3) {
+                val x = 80f + i * 80f + offs
+                c.drawCircle(x, 110f - (i % 2) * 8, 26f, p)
+                c.drawRoundRect(RectF(x - 34, 145f - (i % 2) * 8, x + 34, 260f), 24f, 24f, p)
+            }
+            b
+        }
+    }
+
+    /** Fundo da tela inicial: um toque da cor do tema sobre o escuro do Revela. */
+    private fun themedBackground(t: BoothTheme) = android.graphics.drawable.GradientDrawable(
+        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+        intArrayOf(blend(t.paper, Palette.BACKGROUND, 0.45f), Palette.BACKGROUND, Palette.BACKGROUND),
+    )
+
+    private fun blend(a: Int, b: Int, k: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) * k + ((b shr sh) and 0xFF) * (1 - k)).toInt()
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
     private val selectedHolder = HashMap<View, Int>()
@@ -341,40 +435,117 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         theme = settings.theme
         style = StripStyle(text = BoothTheme.fill(settings.text(theme), event, today))
         val brand = BrandSettings(this)
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(32), dp(40), dp(32), dp(32))
+        val byline = brand.studio.ifBlank { brand.instagram.takeIf { it.isNotBlank() }?.let { "@" + it.removePrefix("@") } ?: "" }
+        content.background = themedBackground(theme)
+
+        // Tirinha de exemplo, levemente inclinada: mostra o que o convidado vai levar antes de entrar.
+        val sample = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            rotation = -4f
+            elevation = dp(16).toFloat()
         }
-        column.addView(View(this).apply { background = ui.rounded(Palette.GOLD, 2) }, LinearLayout.LayoutParams(dp(64), dp(5)))
-        column.addView(big(event, if (portrait) 44f else 52f).apply {
+        fun refreshSample() = sample.setImageBitmap(
+            BoothStrip.render(samplePhotos(theme), StripStyle(paper = Paper.THEME), theme, BoothTheme.fill(settings.text(theme), event, today), year, brand(), 300),
+        )
+        refreshSample()
+
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (portrait) Gravity.CENTER_HORIZONTAL else Gravity.START
+        }
+        val align = if (portrait) Gravity.CENTER else Gravity.START
+        info.addView(ui.text(event, if (portrait) 42f else 50f, Color.WHITE, bold = true).apply {
+            gravity = align
             setOnLongClickListener {
                 withPin { showSettings() }
                 true
             }
-        }, ui.wrap(18))
-        val byline = brand.studio.ifBlank { brand.instagram.takeIf { it.isNotBlank() }?.let { "@" + it.removePrefix("@") } ?: "" }
-        if (byline.isNotBlank()) column.addView(big("Fotos por $byline", 20f, Palette.GOLD, bold = false), ui.wrap(8))
-        column.addView(button("Entrar na cabine") { enter() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(48); gravity = Gravity.CENTER_HORIZONTAL })
-        when (settings.payMode) {
-            PayMode.PAID -> column.addView(big("Sessão: ${com.phill.sonytether.SalesSettings.money(settings.priceCents)} · 4 fotos e a tirinha", 18f, Palette.TEXT2, bold = false), ui.wrap(16))
-            PayMode.CODE -> column.addView(big("Tenha o seu código em mãos", 18f, Palette.TEXT2, bold = false), ui.wrap(16))
-            PayMode.FREE -> column.addView(big("4 fotos, a sua tirinha e ela no seu celular", 18f, Palette.TEXT2, bold = false), ui.wrap(16))
+        })
+        if (byline.isNotBlank()) info.addView(ui.text("Fotos por $byline", 19f, Palette.GOLD).apply { gravity = align }, ui.wrap(6))
+
+        // Como funciona, em três passos curtos: tira a dúvida antes de tocar.
+        val steps = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("Faça 4 fotos" to "com contagem e pose", "Monte a tirinha" to "papel, efeito e texto", "Leve com você" to "impressa ou no celular").forEachIndexed { i, (t1, t2) ->
+            steps.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = ui.rounded(0x33000000, 18, 0x22FFFFFF)
+                addView(TextView(this@BoothActivity).apply {
+                    text = "${i + 1}"
+                    textSize = 16f
+                    typeface = ui.medium
+                    gravity = Gravity.CENTER
+                    setTextColor(0xFF1A1307.toInt())
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(Palette.GOLD)
+                    }
+                }, LinearLayout.LayoutParams(dp(30), dp(30)))
+                addView(ui.text(t1, 18f, Color.WHITE, bold = true), ui.wrap(10))
+                addView(ui.text(t2, 14f, Palette.TEXT2), ui.wrap(2))
+            }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (i > 0) marginStart = dp(12) })
         }
+        info.addView(steps, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (portrait) 24 else 32) })
+
+        val cta = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or align
+            addView(button("Entrar na cabine", icon = com.phill.sonytether.R.drawable.ic_photo_camera) { enter() }.apply {
+                textSize = 28f
+                setPadding(dp(40), dp(22), dp(40), dp(22))
+            })
+            val tag = when (settings.payMode) {
+                PayMode.PAID -> SalesSettings.money(settings.priceCents)
+                PayMode.CODE -> "Com código"
+                PayMode.FREE -> "Grátis"
+            }
+            addView(ui.text(tag, 18f, Palette.GOLD, bold = true).apply {
+                background = ui.rounded(0x33E9B45A, 20, Palette.GOLD_DEEP)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(18) })
+        }
+        info.addView(cta, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (portrait) 26 else 36) })
+
         if (settings.guestPicksTheme) {
-            column.addView(big("Tema da tirinha", 16f, Palette.TEXT3, bold = false), ui.wrap(40))
-            column.addView(chips(BoothTheme.ALL.map { it.name }, BoothTheme.ALL.indexOf(theme)) { i ->
+            info.addView(ui.text("TEMA DA TIRINHA", 13f, Palette.TEXT3, bold = true).apply { letterSpacing = 0.12f; gravity = align }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(32) })
+            info.addView(chips(BoothTheme.ALL.map { it.name }, BoothTheme.ALL.indexOf(theme), { i -> swatch(BoothTheme.ALL[i].paper).apply { layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)) } }) { i ->
                 theme = BoothTheme.ALL[i]
                 style = style.copy(text = BoothTheme.fill(settings.text(theme), event, today))
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = Gravity.CENTER_HORIZONTAL })
+                content.background = themedBackground(theme)
+                refreshSample()
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = align })
         }
-        column.addView(big("Fotógrafo: segure o nome do evento para os ajustes", 12f, Palette.TEXT3, bold = false), ui.wrap(44))
+
+        val layout = LinearLayout(this).apply {
+            orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(if (portrait) 28 else 56), dp(36), dp(if (portrait) 28 else 56), dp(36))
+            if (portrait) {
+                addView(info, ui.wrap())
+                addView(sample, LinearLayout.LayoutParams(MATCH_PARENT, dp(360)).apply { topMargin = dp(28) })
+            } else {
+                addView(sample, LinearLayout.LayoutParams(0, MATCH_PARENT, 0.7f))
+                addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.5f).apply { marginStart = dp(48); gravity = Gravity.CENTER_VERTICAL })
+            }
+        }
         content.addView(ScrollView(this).apply {
             isFillViewport = true
             addView(FrameLayout(this@BoothActivity).apply {
-                addView(column, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+                addView(layout, FrameLayout.LayoutParams(MATCH_PARENT, if (portrait) WRAP_CONTENT else MATCH_PARENT, Gravity.CENTER))
             })
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Ajustes do fotógrafo: engrenagem discreta no canto (segurar), longe do caminho do convidado.
+        content.addView(ImageView(this).apply {
+            setImageResource(com.phill.sonytether.R.drawable.ic_settings)
+            imageTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            contentDescription = "Ajustes do fotógrafo (segure)"
+            setOnClickListener { Toast.makeText(this@BoothActivity, "Fotógrafo: segure para abrir os ajustes.", Toast.LENGTH_SHORT).show() }
+            setOnLongClickListener {
+                withPin { showSettings() }
+                true
+            }
+        }, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(10), dp(10)) })
     }
 
     private fun enter() {
@@ -521,16 +692,21 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(30), dp(24), dp(30))
-            addView(big("Todo mundo no quadro?", 40f).apply { setShadowLayer(14f, 0f, 2f, 0xCC000000.toInt()) })
-            addView(big("A foto é o que está dentro do retângulo", 18f, Color.WHITE, bold = false).apply { setShadowLayer(10f, 0f, 1f, 0xCC000000.toInt()) }, ui.wrap(8))
+            setPadding(dp(24), dp(24), dp(24), dp(28))
+            addView(stepper(0))
+            addView(glass(LinearLayout(this@BoothActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(big("Todo mundo no quadro?", 36f))
+                addView(big("Só sai na foto o que está dentro do retângulo dourado", 17f, Palette.TEXT, bold = false), ui.wrap(4))
+            }), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
             addView(View(this@BoothActivity), LinearLayout.LayoutParams(1, 0, 1f))
-            addView(LinearLayout(this@BoothActivity).apply {
+            addView(glass(LinearLayout(this@BoothActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 addView(button("Voltar", primary = false) { goHome() })
-                addView(button("Começar") { startShooting() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(18) })
-            })
+                addView(button("Começar as fotos", icon = com.phill.sonytether.R.drawable.ic_photo_camera) { startShooting() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+            }, radius = 44), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
@@ -539,11 +715,22 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     private lateinit var thumbs: LinearLayout
     private lateinit var afterShot: LinearLayout
 
+    private lateinit var poseLabel: TextView
+
     private fun startShooting() {
         setScreen(Screen.SHOOT)
         group = settings.sessions + 1
-        poseText = big("", if (portrait) 38f else 44f).apply { setShadowLayer(16f, 0f, 2f, 0xDD000000.toInt()) }
-        countText = big("", 180f).apply { setShadowLayer(24f, 0f, 3f, 0xDD000000.toInt()) }
+        poseLabel = big("", 15f, Palette.GOLD)
+        poseText = big("", if (portrait) 34f else 40f)
+        countText = big("", 150f).apply {
+            setShadowLayer(24f, 0f, 3f, 0xDD000000.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0x66000000)
+                setStroke(dp(6), Palette.GOLD)
+            }
+            visibility = View.INVISIBLE
+        }
         thumbs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -556,26 +743,41 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(28), dp(20), dp(20))
-            addView(poseText)
-            addView(countText, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            setPadding(dp(20), dp(24), dp(20), dp(20))
+            addView(stepper(0))
+            addView(glass(LinearLayout(this@BoothActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(poseLabel)
+                addView(poseText, ui.wrap(2))
+            }), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+            addView(FrameLayout(this@BoothActivity).apply {
+                addView(countText, FrameLayout.LayoutParams(dp(240), dp(240), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(afterShot, ui.wrap())
-            addView(thumbs, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)).apply { topMargin = dp(14) })
+            addView(glass(thumbs, radius = 20), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         index = 0
         refreshThumbs()
         main.postDelayed({ shootNext() }, 600)
     }
 
+    /** As 4 casas da tirinha: a foto pronta, a próxima (contorno dourado) e o número das que faltam. */
     private fun refreshThumbs() {
         thumbs.removeAllViews()
         for (i in 0 until 4) {
-            thumbs.addView(ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = ui.rounded(0x66000000, 6, if (i == index && photos[i] == null) Palette.GOLD else 0x88FFFFFF.toInt(), 2)
+            thumbs.addView(FrameLayout(this).apply {
+                val current = i == index && photos[i] == null
+                background = ui.rounded(0x33FFFFFF, 10, if (current) Palette.GOLD else 0x55FFFFFF, if (current) 3 else 1)
                 setPadding(dp(3), dp(3), dp(3), dp(3))
-                photos[i]?.let { setImageBitmap(it) }
-            }, LinearLayout.LayoutParams(dp(120), MATCH_PARENT).apply { marginEnd = dp(10) })
+                photos[i]?.let { p ->
+                    addView(ImageView(this@BoothActivity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setImageBitmap(p)
+                        clipToOutline = true
+                    }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                } ?: addView(big("${i + 1}", 26f, if (current) Palette.GOLD else 0x99FFFFFF.toInt()), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            }, LinearLayout.LayoutParams(dp(112), dp(84)).apply { if (i > 0) marginStart = dp(10) })
         }
     }
 
@@ -590,6 +792,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         if (screen != Screen.SHOOT || shooting) return
         shooting = true
         afterShot.visibility = View.GONE
+        poseLabel.text = "FOTO ${index + 1} DE 4"
         poseText.text = pose(index)
         refreshThumbs()
         var n = settings.countdown
@@ -597,6 +800,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             override fun run() {
                 if (screen != Screen.SHOOT) return
                 if (n > 0) {
+                    countText.visibility = View.VISIBLE
                     countText.text = n.toString()
                     countText.alpha = 1f
                     countText.scaleX = 1.3f
@@ -607,6 +811,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                     main.postDelayed(this, 1000)
                 } else {
                     countText.text = ""
+                    countText.visibility = View.INVISIBLE
                     fire()
                 }
             }
@@ -662,7 +867,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     private fun offerRedo() {
         val last = index == 3
         afterShot.removeAllViews()
-        afterShot.addView(button("Refazer esta", primary = false) {
+        afterShot.addView(button("Refazer esta", primary = false, icon = com.phill.sonytether.R.drawable.ic_screen_rotation) {
             main.removeCallbacks(advance)
             photos[index] = null
             jpegs[index] = null
@@ -673,7 +878,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             advance.run()
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         afterShot.visibility = View.VISIBLE
-        poseText.text = if (last) "Ficou ótimo!" else "Foto ${index + 1} de 4 pronta"
+        poseLabel.text = if (last) "AS 4 FOTOS ESTÃO PRONTAS" else "FOTO ${index + 1} DE 4 PRONTA"
+        poseText.text = if (last) "Ficou ótimo!" else "Próxima: ${pose(index + 1)}"
         main.removeCallbacks(advance)
         main.postDelayed(advance, if (last) 6000 else 3500)
     }
@@ -706,24 +912,39 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         stripView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             adjustViewBounds = true
+            elevation = dp(12).toFloat()
         }
-        val controls = LinearLayout(this).apply {
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        /** Um bloco por escolha: rótulo e opções juntos, fácil de achar. */
+        fun section(label: String, body: View, top: Int = 14) = controls.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        fun label(t: String) = ui.text(t, 18f, Palette.TEXT2, bold = true)
-        controls.addView(big("Monte a sua tirinha", 32f).apply { gravity = Gravity.START })
-        controls.addView(label("Papel"), ui.wrap(20))
-        controls.addView(chips(Paper.values().map { it.label }, style.paper.ordinal) { style = style.copy(paper = Paper.values()[it]); preview() }, ui.wrap(8))
-        controls.addView(label("Efeito"), ui.wrap(18))
-        controls.addView(chips(Effect.values().map { it.label }, style.effect.ordinal) { style = style.copy(effect = Effect.values()[it]); preview() }, ui.wrap(8))
-        controls.addView(label("Texto da tirinha"), ui.wrap(18))
-        controls.addView(EditText(this).apply {
+            setPadding(dp(18), dp(14), dp(18), dp(16))
+            background = ui.rounded(Palette.CARD, 18, Palette.STROKE)
+            addView(ui.text(label.uppercase(), 13f, Palette.TEXT3, bold = true).apply { letterSpacing = 0.12f })
+            addView(body, ui.wrap(10))
+        }, ui.wrap(top))
+        val (paperWhite, paperBlack) = 0xFFFFFFFF.toInt() to 0xFF111111.toInt()
+        section("Papel", chips(Paper.values().map { it.label }, style.paper.ordinal, { i -> swatch(listOf(paperWhite, paperBlack, theme.paper)[i]) }) { style = style.copy(paper = Paper.values()[it]); preview() }, top = 0)
+        // O efeito é escolhido vendo a própria foto: mais fácil que ler o nome.
+        val first = photos.firstOrNull { it != null }?.let { PhotoStore.scaled(it, 120) }
+        section("Efeito", chips(Effect.values().map { it.label }, style.effect.ordinal, { i ->
+            first?.let { bmp ->
+                ImageView(this).apply {
+                    setImageBitmap(bmp)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    colorFilter = android.graphics.ColorMatrixColorFilter(BoothStrip.matrix(Effect.values()[i], 0))
+                    background = ui.rounded(Color.BLACK, 10)
+                    clipToOutline = true
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(36))
+                }
+            }
+        }) { style = style.copy(effect = Effect.values()[it]); preview() })
+        section("Texto da tirinha", EditText(this).apply {
             setText(style.text)
             textSize = 22f
             setTextColor(Color.WHITE)
             setSingleLine()
-            background = ui.rounded(Palette.CARD, 12, Palette.STROKE)
+            background = ui.rounded(Palette.ROW, 12, Palette.STROKE)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -733,37 +954,62 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                     preview()
                 }
             })
-        }, ui.wrap(8))
-        controls.addView(label("Carimbo"), ui.wrap(18))
-        controls.addView(chips(Stamp.values().map { if (it == Stamp.YEAR) year else it.label }, style.stamp.ordinal) { style = style.copy(stamp = Stamp.values()[it]); preview() }, ui.wrap(8))
-        controls.addView(label("Brilho"), ui.wrap(18))
-        controls.addView(SeekBar(this).apply {
-            max = 100
-            progress = style.brightness + 50
-            ui.styleSlider(this)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, p: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        style = style.copy(brightness = p - 50)
-                        preview()
+        })
+        section("Carimbo", chips(Stamp.values().map { if (it == Stamp.YEAR) year else it.label }, style.stamp.ordinal) { style = style.copy(stamp = Stamp.values()[it]); preview() })
+        section("Brilho", LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ui.text("−", 26f, Palette.TEXT2, bold = true))
+            addView(SeekBar(this@BoothActivity).apply {
+                max = 100
+                progress = style.brightness + 50
+                ui.styleSlider(this)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, p: Int, fromUser: Boolean) {
+                        if (fromUser) {
+                            style = style.copy(brightness = p - 50)
+                            preview()
+                        }
                     }
-                }
 
-                override fun onStartTrackingTouch(bar: SeekBar) {}
-                override fun onStopTrackingTouch(bar: SeekBar) {}
-            })
-        }, ui.wrap(8))
-        controls.addView(button("Pronto, quero a minha!") { finishStrip() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(26) })
-        val scroll = ScrollView(this).apply { addView(controls) }
+                    override fun onStartTrackingTouch(bar: SeekBar) {}
+                    override fun onStopTrackingTouch(bar: SeekBar) {}
+                })
+            }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(ui.text("+", 26f, Palette.TEXT2, bold = true))
+        })
+
+        // Cabeçalho e botão final fora da rolagem: o convidado sempre vê onde está e como terminar.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(stepper(1), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(ui.text("Monte a sua tirinha", 34f, Color.WHITE, bold = true), ui.wrap(14))
+            addView(ui.text("Toque nas opções: a tirinha ao lado muda na hora.", 16f, Palette.TEXT2), ui.wrap(2))
+        }
+        val done = button("Pronto, quero a minha!", icon = com.phill.sonytether.R.drawable.ic_favorite) { finishStrip() }
+        val side = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(header)
+            addView(ScrollView(this@BoothActivity).apply {
+                isVerticalScrollBarEnabled = false
+                addView(controls)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
+            addView(done, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+        }
+        val stage = FrameLayout(this).apply {
+            background = ui.rounded(Palette.PANEL, 24)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(stripView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        }
         val layout = LinearLayout(this).apply {
             orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
             if (portrait) {
-                addView(stripView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1.15f).apply { topMargin = dp(14) })
+                addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0.85f))
+                addView(side, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1.15f).apply { topMargin = dp(18) })
             } else {
-                addView(stripView, LinearLayout.LayoutParams(0, MATCH_PARENT, 0.8f))
-                addView(scroll, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.4f).apply { marginStart = dp(24) })
+                addView(stage, LinearLayout.LayoutParams(0, MATCH_PARENT, 0.75f))
+                addView(side, LinearLayout.LayoutParams(0, MATCH_PARENT, 1.4f).apply { marginStart = dp(28) })
             }
         }
         content.addView(layout, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -819,36 +1065,71 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         }
     }
 
+    private var returnBar: View? = null
+
     private fun showDeliver(bitmap: Bitmap?) {
         if (screen != Screen.DELIVER) setScreen(Screen.DELIVER)
         content.removeAllViews()
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
+            elevation = dp(12).toFloat()
             bitmap?.let { setImageBitmap(it) }
         }
+        val stage = FrameLayout(this).apply {
+            background = ui.rounded(Palette.PANEL, 24)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(image, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            if (bitmap == null) addView(android.widget.ProgressBar(this@BoothActivity).apply {
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(Palette.GOLD)
+            }, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
+        }
+        val align = if (portrait) Gravity.CENTER_HORIZONTAL else Gravity.START
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(big(if (bitmap == null) "Montando a sua tirinha…" else "Sua tirinha está pronta!", 34f))
+            gravity = align
+            addView(stepper(2), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(ui.text(if (bitmap == null) "Montando a sua tirinha…" else "Sua tirinha está pronta!", 36f, Color.WHITE, bold = true).apply { gravity = align }, ui.wrap(16))
             if (bitmap != null) {
-                addView(button("Imprimir") { print() }, LinearLayout.LayoutParams(dp(320), WRAP_CONTENT).apply { topMargin = dp(28) })
-                addView(button("Salvar no celular", primary = false) { showQr(stripUri, strip) }, LinearLayout.LayoutParams(dp(320), WRAP_CONTENT).apply { topMargin = dp(14) })
-                addView(button("Versão story", primary = false) { story() }, LinearLayout.LayoutParams(dp(320), WRAP_CONTENT).apply { topMargin = dp(14) })
-                addView(button("Terminar", primary = false) { goHome() }, LinearLayout.LayoutParams(dp(320), WRAP_CONTENT).apply { topMargin = dp(30) })
-                returnLabel = big("", 15f, Palette.TEXT3, bold = false)
-                addView(returnLabel, ui.wrap(14))
+                addView(ui.text("Escolha como levar. Pode usar mais de um.", 17f, Palette.TEXT2).apply { gravity = align }, ui.wrap(4))
+                addView(button("Imprimir", icon = com.phill.sonytether.R.drawable.ic_print) { print() }.apply { textSize = 26f }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(28) })
+                addView(LinearLayout(this@BoothActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(button("No celular", primary = false, icon = com.phill.sonytether.R.drawable.ic_qr_code_2) { showQr(stripUri, strip) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(button("Story", primary = false, icon = com.phill.sonytether.R.drawable.ic_share) { story() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+                addView(TextView(this@BoothActivity).apply {
+                    text = "Terminar"
+                    textSize = 20f
+                    typeface = ui.medium
+                    gravity = Gravity.CENTER
+                    setTextColor(Palette.TEXT2)
+                    setPadding(dp(20), dp(16), dp(20), dp(16))
+                    background = ui.ripple(null, 30)
+                    setOnClickListener { goHome() }
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+                // Quanto falta para voltar ao início: barra que encolhe, e o texto embaixo.
+                addView(FrameLayout(this@BoothActivity).apply {
+                    background = ui.rounded(Palette.ROW, 3)
+                    returnBar = View(this@BoothActivity).apply {
+                        background = ui.rounded(Palette.GOLD_DEEP, 3)
+                        pivotX = 0f
+                    }
+                    addView(returnBar, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                }, LinearLayout.LayoutParams(MATCH_PARENT, dp(6)).apply { topMargin = dp(10) })
+                returnLabel = ui.text("", 14f, Palette.TEXT3).apply { gravity = Gravity.CENTER }
+                addView(returnLabel, ui.wrap(8))
             }
         }
         content.addView(LinearLayout(this).apply {
             orientation = if (portrait) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setPadding(dp(28), dp(28), dp(28), dp(28))
             if (portrait) {
-                addView(image, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-                addView(ScrollView(this@BoothActivity).apply { addView(actions) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+                addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+                addView(ScrollView(this@BoothActivity).apply { addView(actions) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
             } else {
-                addView(image, LinearLayout.LayoutParams(0, MATCH_PARENT, 0.8f))
-                addView(ScrollView(this@BoothActivity).apply { isFillViewport = true; addView(actions) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.2f).apply { marginStart = dp(24); gravity = Gravity.CENTER_VERTICAL })
+                addView(stage, LinearLayout.LayoutParams(0, MATCH_PARENT, 0.75f))
+                addView(ScrollView(this@BoothActivity).apply { addView(actions) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.25f).apply { marginStart = dp(40); gravity = Gravity.CENTER_VERTICAL })
             }
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
