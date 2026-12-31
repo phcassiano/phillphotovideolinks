@@ -70,6 +70,13 @@ enum class Effect(val label: String) { COLOR("Cor"), PB("Preto e branco"), RETRO
 /** Carimbo no pé da tirinha. */
 enum class Stamp(val label: String) { NONE("Sem carimbo"), YEAR("Ano"), DATE("Data"), LOGO("Logo") }
 
+/** Onde entra o logo do evento. */
+enum class LogoPlace(val label: String) {
+    FOOT("No pé, no lugar do texto"),
+    ABOVE("No pé, acima do texto"),
+    CORNER("Selo no canto de cada foto"),
+}
+
 /** Letra do texto da tirinha. */
 enum class Font(val label: String) { CLASSIC("Clássica"), SCRIPT("Escrita à mão"), MODERN("Moderna") }
 
@@ -170,6 +177,10 @@ class BoothSettings(context: Context) {
     fun setText(theme: BoothTheme, text: String) {
         prefs.edit().apply { if (text.isBlank() || text.trim() == theme.text) remove("text.${theme.id}") else putString("text.${theme.id}", text.trim()) }.apply()
     }
+
+    var logoPlace: LogoPlace
+        get() = runCatching { LogoPlace.valueOf(prefs.getString("logoPlace", LogoPlace.ABOVE.name)!!) }.getOrDefault(LogoPlace.ABOVE)
+        set(v) = prefs.edit().putString("logoPlace", v.name).apply()
 
     /** O convidado escolhe na tela inicial entre tirinha e 10×15 (e quantas fotos). */
     var guestPicksLayout: Boolean
@@ -297,4 +308,51 @@ object Payment {
 
     /** Pode imprimir ou entregar? Só com a sessão liberada (grátis já nasce liberada). */
     fun canDeliver(mode: PayMode, unlocked: Boolean) = mode == PayMode.FREE || unlocked
+}
+
+
+/**
+ * Arte do evento guardada no aparelho: o logo do evento (PNG) e uma moldura PNG por formato,
+ * desenhada por cima da peça pronta (as áreas das fotos ficam transparentes na arte).
+ */
+class BoothArt(private val dir: java.io.File) {
+    constructor(context: android.content.Context) : this(context.filesDir)
+
+    private val logoFile get() = java.io.File(dir, "booth-event-logo.png")
+    private fun frameFile(layout: BoothLayout) = java.io.File(dir, "booth-frame-${layout.name.lowercase()}.png")
+
+    val hasLogo get() = logoFile.exists()
+    fun hasFrame(layout: BoothLayout) = frameFile(layout).exists()
+    val framed get() = BoothLayout.values().filter { hasFrame(it) }
+
+    /** Guarda o logo; false se não for uma imagem. */
+    fun setLogo(bytes: ByteArray): Boolean = valid(bytes) && runCatching { logoFile.writeBytes(bytes) }.isSuccess
+
+    fun clearLogo() {
+        logoFile.delete()
+    }
+
+    fun setFrame(layout: BoothLayout, bytes: ByteArray): Boolean = valid(bytes) && runCatching { frameFile(layout).writeBytes(bytes) }.isSuccess
+
+    fun clearFrame(layout: BoothLayout) {
+        frameFile(layout).delete()
+    }
+
+    fun logo(): android.graphics.Bitmap? = decode(logoFile, 1200)
+    fun frame(layout: BoothLayout): android.graphics.Bitmap? = decode(frameFile(layout), 2700)
+
+    private fun valid(bytes: ByteArray): Boolean {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        return o.outWidth > 0 && o.outHeight > 0
+    }
+
+    private fun decode(f: java.io.File, maxPx: Int): android.graphics.Bitmap? {
+        if (!f.exists()) return null
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, o)
+        var sample = 1
+        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxPx) sample *= 2
+        return android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+    }
 }

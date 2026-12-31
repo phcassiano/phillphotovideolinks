@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -1072,7 +1073,57 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val b = BrandSettings(this)
         val byline = listOf(b.studio, b.instagram.takeIf { it.isNotBlank() }?.let { "@" + it.removePrefix("@") }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
         val logo = if (b.useLogo) Watermark(this).logoPng()?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } else null
-        return BoothStrip.Brand(byline, logo)
+        val a = artCache ?: run {
+            val store = BoothArt(this)
+            Triple(store.logo(), BoothLayout.values().mapNotNull { l -> store.frame(l)?.let { l to it } }.toMap(), Unit)
+        }.also { artCache = it }
+        return BoothStrip.Brand(byline, logo, a.first, settings.logoPlace, a.second)
+    }
+
+    /** Logo e molduras do evento já abertos (abrir a cada prévia pesaria); zera quando trocam. */
+    private var artCache: Triple<android.graphics.Bitmap?, Map<BoothLayout, android.graphics.Bitmap>, Unit>? = null
+
+    /** Formato da moldura que o fotógrafo está escolhendo no seletor de arquivos. */
+    private var pendingFrame = BoothLayout.STRIP
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || (requestCode != REQUEST_LOGO && requestCode != REQUEST_FRAME)) return
+        val bytes = data?.data?.let { PhotoStore.readBytes(this, it) }
+        val art = BoothArt(this)
+        val ok = bytes != null && if (requestCode == REQUEST_LOGO) art.setLogo(bytes) else art.setFrame(pendingFrame, bytes)
+        artCache = null
+        Toast.makeText(
+            this,
+            when {
+                !ok -> "Não consegui abrir essa imagem."
+                requestCode == REQUEST_LOGO -> "Logo do evento salvo. Ele aparece na tirinha, no 10×15 e no GIF."
+                else -> "Moldura de \"${pendingFrame.label}\" salva."
+            },
+            Toast.LENGTH_LONG,
+        ).show()
+        if (screen == Screen.HOME) showHome()
+    }
+
+    private fun pickImage(request: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        @Suppress("DEPRECATION")
+        runCatching { startActivityForResult(intent, request) }
+            .onFailure { Toast.makeText(this, "Sem app de arquivos para escolher a imagem.", Toast.LENGTH_LONG).show() }
+    }
+
+    /** Salva um modelo PNG de cada formato em Imagens/Revela/Modelos de moldura. */
+    private fun saveTemplates() {
+        worker.execute {
+            val saved = BoothLayout.values().count { l ->
+                val png = java.io.ByteArrayOutputStream().also { BoothStrip.template(l).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+                PhotoStore.saveBytes(this, "Modelos de moldura", "modelo-cabine-${l.name.lowercase()}.png", png, "image/png") != null
+            }
+            main.post {
+                Toast.makeText(this, if (saved > 0) "$saved modelos salvos em Imagens › Revela › Modelos de moldura." else "Não consegui salvar os modelos.", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private val year get() = SimpleDateFormat("yyyy", Locale.US).format(Date())
@@ -1662,6 +1713,36 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         note("Códigos restantes: ${settings.codesLeft}")
         val pinField = field(settings.pin, "Senha do fotógrafo (números; vazio = sem senha)", number = true)
         note("Sem senha, qualquer um abre estes ajustes segurando o nome do evento, e o pagamento é confirmado segurando o botão.")
+        heading("Moldura e logo do evento")
+        val art = BoothArt(this)
+        col.addView(ui.row(com.phill.sonytether.R.drawable.ic_photo_library, if (art.hasLogo) "Logo do evento: trocar…" else "Escolher o logo do evento (PNG)…") { pickImage(REQUEST_LOGO) }, ui.matchWidth(48, 6))
+        if (art.hasLogo) col.addView(ui.row(com.phill.sonytether.R.drawable.ic_delete_outline, "Tirar o logo do evento", chevron = false) {
+            art.clearLogo()
+            artCache = null
+            Toast.makeText(this, "Logo do evento removido.", Toast.LENGTH_SHORT).show()
+        }, ui.matchWidth(48, 4))
+        note("Onde o logo entra")
+        var placePick = settings.logoPlace.ordinal
+        col.addView(chips(LogoPlace.values().map { it.label }, placePick) { placePick = it }, ui.wrap(6))
+        note("Moldura PNG por cima (uma por formato). Comece pelo modelo: ele tem o tamanho certo e as áreas das fotos marcadas.")
+        var framePick = settings.layout
+        val frameStatus = ui.text("", 13f, Palette.TEXT2)
+        fun status() {
+            frameStatus.text = if (art.hasFrame(framePick)) "${framePick.label}: com moldura" else "${framePick.label}: sem moldura"
+        }
+        col.addView(chips(BoothLayout.values().map { it.label }, framePick.ordinal) { framePick = BoothLayout.values()[it]; status() }, ui.wrap(6))
+        status()
+        col.addView(frameStatus, ui.wrap(6))
+        col.addView(ui.row(com.phill.sonytether.R.drawable.ic_crop, "Escolher a moldura deste formato (PNG)…") {
+            pendingFrame = framePick
+            pickImage(REQUEST_FRAME)
+        }, ui.matchWidth(48, 6))
+        col.addView(ui.row(com.phill.sonytether.R.drawable.ic_delete_outline, "Tirar a moldura deste formato", chevron = false) {
+            art.clearFrame(framePick)
+            artCache = null
+            status()
+        }, ui.matchWidth(48, 4))
+        col.addView(ui.row(com.phill.sonytether.R.drawable.ic_photo_library, "Salvar os modelos de moldura na galeria", chevron = false) { saveTemplates() }, ui.matchWidth(48, 4))
         heading("Impressão")
         val autoPrintT = toggle("Imprimir sozinho ao terminar", settings.autoPrint)
         note("Formato que aparece primeiro (com a opção do convidado ligada, ele pode trocar)")
@@ -1716,6 +1797,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 settings.autoPrint = autoPrintT.isChecked
                 settings.stripPrint = StripPrint.values()[printPick]
                 settings.layout = BoothLayout.values()[layoutPick]
+                settings.logoPlace = LogoPlace.values()[placePick]
                 settings.copies = copiesPick + 1
                 returnField.text.toString().toIntOrNull()?.let { settings.returnSeconds = it }
                 settings.kiosk = kioskT.isChecked
@@ -1793,6 +1875,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
     companion object {
         private const val REQUEST_CAMERA = 51
+        private const val REQUEST_LOGO = 52
+        private const val REQUEST_FRAME = 53
         const val STRIP_WIDTH = 900
 
         /** Pausa entre uma foto e a contagem da próxima (dá para ver a foto e se arrumar). */

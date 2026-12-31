@@ -63,3 +63,16 @@ O convidado escolhe na tela inicial (o fotógrafo pode travar um formato nos aju
   O GIF sai com a moldura, o texto e os efeitos escolhidos, é salvo em `<pasta do evento>/Gif` e chega ao convidado pelo QR Code (Wi-Fi local, nada vai para a internet). GIF não imprime.
 
 As fotos seguem sozinhas: conta, fotografa, mostra ~2 s (dá para refazer só aquela) e já conta a próxima. O timer (3, 5 ou 10 s) é escolhido na preparação.
+
+## Moldura e logo do evento
+
+Nos ajustes da Cabine (segurar a engrenagem), seção **Moldura e logo do evento**:
+
+- **Logo do evento** (PNG, de preferência com fundo transparente), separado do logo do estúdio. Pode ir:
+  - no pé, no lugar do texto;
+  - no pé, acima do texto (padrão);
+  - como selo no canto de cada foto.
+- **Moldura PNG por formato**, desenhada por cima da peça pronta (tirinha de 3 ou 4 fotos, 10×15 grade ou 1 foto, boomerang, GIF). As áreas das fotos ficam transparentes na arte.
+- **Salvar os modelos de moldura na galeria** grava em Imagens › Revela › Modelos de moldura um PNG de cada formato no tamanho final (tirinha 900×2700, 10×15 1200×1800, GIF 480×576), com as áreas das fotos marcadas. Use como guia no Canva ou Photoshop e exporte em PNG com as fotos transparentes.
+
+O logo e as molduras valem para a prévia, a impressão, o QR, o story e o GIF.

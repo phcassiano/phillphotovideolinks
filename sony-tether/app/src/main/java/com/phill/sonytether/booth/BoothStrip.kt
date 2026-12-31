@@ -19,7 +19,24 @@ object BoothStrip {
     /** Proporção de cada foto na tirinha: deitada 4:3, como nas cabines clássicas. */
     const val PHOTO_ASPECT = 4f / 3f
 
-    class Brand(val byline: String, val logo: Bitmap?)
+    /**
+     * Marca do fotógrafo ([byline], [logo]) e arte do evento: [eventLogo] em [logoPlace] e a
+     * moldura PNG de cada formato ([frames]), por cima de tudo.
+     */
+    class Brand(
+        val byline: String,
+        val logo: Bitmap?,
+        val eventLogo: Bitmap? = null,
+        val logoPlace: LogoPlace = LogoPlace.ABOVE,
+        val frames: Map<BoothLayout, Bitmap> = emptyMap(),
+    )
+
+    /** Largura final de cada formato (a moldura PNG e o modelo usam esse tamanho). */
+    fun outputWidth(layout: BoothLayout) = when {
+        layout.isPostcard -> 1200
+        layout.isGif -> 480
+        else -> 900
+    }
 
     private fun colors(style: StripStyle, theme: BoothTheme): Pair<Int, Int> = when (style.paper) {
         Paper.WHITE -> 0xFFFFFFFF.toInt() to 0xFF222222.toInt()
@@ -108,6 +125,23 @@ object BoothStrip {
      * [w] é a largura em pixels; a altura é 3w.
      */
     fun render(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int, layout: BoothLayout = BoothLayout.STRIP, date: String = year): Bitmap {
+        val out = renderBase(photos, style, theme, text, year, brand, w, layout, date)
+        // Moldura do evento por cima de tudo, esticada para a página (o modelo tem o tamanho certo).
+        brand.frames[layout]?.let { art ->
+            Canvas(out).drawBitmap(art, null, RectF(0f, 0f, out.width.toFloat(), out.height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        }
+        return out
+    }
+
+    /** O logo do evento dentro de [r], centrado, sem distorcer. */
+    private fun drawLogo(c: Canvas, logo: Bitmap, r: RectF) {
+        val scale = minOf(r.width() / logo.width, r.height() / logo.height)
+        val lw = logo.width * scale
+        val lh = logo.height * scale
+        c.drawBitmap(logo, null, RectF(r.centerX() - lw / 2, r.centerY() - lh / 2, r.centerX() + lw / 2, r.centerY() + lh / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+    }
+
+    private fun renderBase(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int, layout: BoothLayout, date: String): Bitmap {
         val h = (w * layout.pageRatio).toInt()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
@@ -125,6 +159,12 @@ object BoothStrip {
                 c.drawBitmap(p, centerCrop(p.width, p.height, layout.aspect), r, photoPaint)
                 if (style.light) lightLeak(c, r, i)
                 if (style.grain) grain(c, r, w)
+            }
+            // Selo: o logo do evento no canto de baixo de cada foto.
+            if (brand.logoPlace == LogoPlace.CORNER) brand.eventLogo?.let { logo ->
+                val size = r.width() * 0.24f
+                val m = r.width() * 0.035f
+                drawLogo(c, logo, RectF(r.right - m - size, r.bottom - m - size, r.right - m, r.bottom - m))
             }
         }
         if (layout.isGif) {
@@ -155,10 +195,20 @@ object BoothStrip {
         val stampH = if (hasStamp) minOf(foot.height() * 0.38f, w * 0.17f) else 0f
         val bylineH = if (brand.byline.isNotBlank()) small.textSize * 1.6f else 0f
         val textArea = foot.height() - stampH - bylineH
-        if (text.isNotBlank()) {
-            fit(title, text, foot.width(), textArea * 0.55f)
-            val y = foot.top + textArea / 2 - (title.descent() + title.ascent()) / 2
-            c.drawText(text, foot.centerX(), y, title)
+        val footLogo = brand.eventLogo?.takeIf { brand.logoPlace != LogoPlace.CORNER }
+        when {
+            footLogo != null && (brand.logoPlace == LogoPlace.FOOT || text.isBlank()) ->
+                drawLogo(c, footLogo, RectF(foot.left, foot.top + textArea * 0.08f, foot.right, foot.top + textArea * 0.92f))
+            footLogo != null -> {
+                drawLogo(c, footLogo, RectF(foot.left, foot.top + textArea * 0.04f, foot.right, foot.top + textArea * 0.6f))
+                fit(title, text, foot.width(), textArea * 0.3f)
+                c.drawText(text, foot.centerX(), foot.top + textArea * 0.8f - (title.descent() + title.ascent()) / 2, title)
+            }
+            text.isNotBlank() -> {
+                fit(title, text, foot.width(), textArea * 0.55f)
+                val y = foot.top + textArea / 2 - (title.descent() + title.ascent()) / 2
+                c.drawText(text, foot.centerX(), y, title)
+            }
         }
         if (hasStamp) {
             val sTop = foot.top + textArea
@@ -200,17 +250,67 @@ object BoothStrip {
     /** Tempo de cada quadro: rápido no boomerang, devagar nas fotos. */
     fun gifDelay(layout: BoothLayout) = if (layout == BoothLayout.BOOMERANG) 80 else 650
 
+    /**
+     * Modelo para criar a moldura (no Canva, Photoshop…): o tamanho final do formato, cinza
+     * claro em volta e as áreas das fotos transparentes, com o nome de cada uma.
+     */
+    fun template(layout: BoothLayout): Bitmap {
+        val w = outputWidth(layout)
+        val h = (w * layout.pageRatio).toInt()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(0xFFE9E9E9.toInt())
+        val clear = Paint().apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR) }
+        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE9B45A.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = w * 0.004f
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(w * 0.02f, w * 0.012f), 0f)
+        }
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF9A9A9A.toInt()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        slots(w, layout).forEachIndexed { i, r ->
+            c.drawRect(r, clear)
+            c.drawRect(r, edge)
+            val t = if (layout == BoothLayout.BOOMERANG) "BOOMERANG" else "FOTO ${i + 1}"
+            label.textSize = r.width() * 0.08f
+            c.drawText(t, r.centerX(), r.centerY() - (label.descent() + label.ascent()) / 2, label)
+        }
+        val note = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF7A7A7A.toInt()
+            textAlign = Paint.Align.CENTER
+        }
+        val lines = listOf("Modelo Revela · ${layout.label} · ${w}×$h px", "Use como guia: apague o cinza, o tracejado e os textos; deixe as fotos transparentes e salve em PNG")
+        val bottom = slots(w, layout).maxOf { it.bottom }
+        lines.forEachIndexed { i, line ->
+            fit(note, line, w * 0.86f, w * 0.032f)
+            c.drawText(line, w / 2f, bottom + (h - bottom) * (0.4f + 0.25f * i), note)
+        }
+        return out
+    }
+
     /** Pé do 10×15: faixa larga e baixa, então texto, carimbo e marca em linhas proporcionais. */
     private fun drawPostcardFoot(c: Canvas, foot: RectF, style: StripStyle, theme: BoothTheme, ink: Int, text: String, year: String, date: String, brand: Brand, w: Int) {
         val hasStamp = style.stamp == Stamp.YEAR || style.stamp == Stamp.DATE || (style.stamp == Stamp.LOGO && brand.logo != null)
         val hasByline = brand.byline.isNotBlank()
-        val parts = listOfNotNull(if (text.isNotBlank()) "text" to 0.5f else null, if (hasStamp) "stamp" to 0.3f else null, if (hasByline) "byline" to 0.2f else null)
+        val footLogo = brand.eventLogo?.takeIf { brand.logoPlace != LogoPlace.CORNER }
+        val showText = text.isNotBlank() && !(footLogo != null && brand.logoPlace == LogoPlace.FOOT)
+        val parts = listOfNotNull(
+            if (footLogo != null) "logo" to (if (showText) 0.55f else 0.7f) else null,
+            if (showText) "text" to (if (footLogo != null) 0.35f else 0.5f) else null,
+            if (hasStamp) "stamp" to 0.3f else null,
+            if (hasByline) "byline" to 0.2f else null,
+        )
         val total = parts.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(0.01f)
         var top = foot.top
         for ((kind, share) in parts) {
             val rowH = foot.height() * share / total
             val cy = top + rowH / 2
             when (kind) {
+                "logo" -> footLogo?.let { drawLogo(c, it, RectF(foot.left, top + rowH * 0.06f, foot.right, top + rowH * 0.94f)) }
                 "text" -> {
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = ink

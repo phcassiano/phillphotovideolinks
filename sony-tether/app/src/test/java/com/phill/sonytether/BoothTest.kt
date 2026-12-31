@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.view.View
 import com.phill.sonytether.booth.BoothActivity
 import com.phill.sonytether.booth.BoothLayout
+import com.phill.sonytether.booth.LogoPlace
 import com.phill.sonytether.booth.BoothSettings
 import com.phill.sonytether.booth.BoothStrip
 import com.phill.sonytether.booth.BoothTheme
@@ -235,6 +236,62 @@ class BoothTest {
         assertEquals(0, lum(same[0]))
     }
 
+    /** Um logo de evento de mentira: anel dourado com "R&M" (PNG com fundo transparente). */
+    private fun fakeLogo(): Bitmap = Bitmap.createBitmap(400, 220, Bitmap.Config.ARGB_8888).also { b ->
+        val c = Canvas(b)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC9A227.toInt(); style = android.graphics.Paint.Style.STROKE; strokeWidth = 10f }
+        c.drawOval(android.graphics.RectF(10f, 10f, 390f, 210f), p)
+        p.style = android.graphics.Paint.Style.FILL
+        p.textSize = 120f
+        p.textAlign = android.graphics.Paint.Align.CENTER
+        p.typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD)
+        c.drawText("R&M", 200f, 152f, p)
+    }
+
+    /** Uma moldura de evento feita sobre o modelo: borda colorida e as fotos transparentes. */
+    private fun fakeFrame(layout: BoothLayout): Bitmap {
+        val t = BoothStrip.template(layout)
+        val out = Bitmap.createBitmap(t.width, t.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val w = t.width.toFloat()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF7A1F3D.toInt() }
+        // Faixa de cima e de baixo e laterais finas, com folhas douradas nos cantos.
+        c.drawRect(0f, 0f, w, w * 0.04f, paint)
+        c.drawRect(0f, t.height - w * 0.04f, w, t.height.toFloat(), paint)
+        c.drawRect(0f, 0f, w * 0.02f, t.height.toFloat(), paint)
+        c.drawRect(w - w * 0.02f, 0f, w, t.height.toFloat(), paint)
+        paint.color = 0xFFC9A227.toInt()
+        for ((x, y) in listOf(0f to 0f, w to 0f, 0f to t.height.toFloat(), w to t.height.toFloat())) c.drawCircle(x, y, w * 0.08f, paint)
+        return out
+    }
+
+    @Test
+    fun eventLogoAndFrame() {
+        val theme = BoothTheme.byId("ano-novo")
+        val logo = fakeLogo()
+        val corner = BoothStrip.render(shots, StripStyle(), theme, "Oi", "2027", BoothStrip.Brand("", null, logo, LogoPlace.CORNER), 300)
+        val plain = BoothStrip.render(shots, StripStyle(), theme, "Oi", "2027", brand, 300)
+        val r = BoothStrip.slots(300)[0]
+        // O selo fica no canto de baixo à direita da foto (o centro da foto não muda).
+        assertTrue(corner.getPixel(r.centerX().toInt(), r.centerY().toInt()) == plain.getPixel(r.centerX().toInt(), r.centerY().toInt()))
+        val frame = fakeFrame(BoothLayout.GRID)
+        val framed = BoothStrip.render(shots, StripStyle(), theme, "Oi", "2027", BoothStrip.Brand("", null, frames = mapOf(BoothLayout.GRID to frame)), 1200, BoothLayout.GRID)
+        assertEquals(0xFF7A1F3D.toInt(), framed.getPixel(600, 5))
+        val slot = BoothStrip.slots(1200, BoothLayout.GRID)[0]
+        assertEquals(0, android.graphics.Color.alpha(BoothStrip.template(BoothLayout.GRID).getPixel(slot.left.toInt() + 40, slot.top.toInt() + 40)))
+        // Guardar e tirar o logo e a moldura.
+        val dir = java.nio.file.Files.createTempDirectory("arte").toFile()
+        val art = com.phill.sonytether.booth.BoothArt(dir)
+        val png = java.io.ByteArrayOutputStream().also { logo.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        assertTrue(art.setLogo(png))
+        assertTrue(art.hasLogo)
+        assertFalse(art.setFrame(BoothLayout.STRIP, "não é imagem".toByteArray()))
+        assertTrue(art.setFrame(BoothLayout.STRIP, png))
+        assertEquals(listOf(BoothLayout.STRIP), art.framed)
+        art.clearLogo()
+        assertFalse(art.hasLogo)
+    }
+
     @Test
     fun layoutIsSaved() {
         val s = BoothSettings(RuntimeEnvironment.getApplication())
@@ -299,6 +356,12 @@ class BoothTest {
         val story = BoothStrip.story(strip, BoothTheme.byId("ano-novo"), "Réveillon 2027", brand)
         File(dir, "tirinha-5-story.png").outputStream().use { story.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
+        val logo = fakeLogo()
+        val withLogo = BoothStrip.render(shots, StripStyle(paper = Paper.WHITE), BoothTheme.byId("casamento"), "Rafa & Mari", "2027", BoothStrip.Brand("Phill Cassiano Fotografia", null, logo, LogoPlace.ABOVE), 900)
+        File(dir, "tirinha-10-logo-do-evento.png").outputStream().use { withLogo.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val framed = BoothStrip.render(shots, StripStyle(paper = Paper.WHITE), BoothTheme.byId("casamento"), "Rafa & Mari", "2027", BoothStrip.Brand("Phill Cassiano Fotografia", null, logo, LogoPlace.ABOVE, mapOf(BoothLayout.GRID to fakeFrame(BoothLayout.GRID))), 1200, BoothLayout.GRID)
+        File(dir, "tirinha-11-moldura-10x15.png").outputStream().use { framed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "tirinha-12-modelo-10x15.png").outputStream().use { BoothStrip.template(BoothLayout.GRID).compress(Bitmap.CompressFormat.PNG, 100, it) }
         val film = BoothStrip.render(shots.take(3), StripStyle(paper = Paper.WHITE, effect = Effect.RETRO, grain = true, light = true, stamp = Stamp.DATE, font = com.phill.sonytether.booth.Font.SCRIPT), BoothTheme.byId("ano-novo"), "Amigos para sempre", "2027", brand, 900, BoothLayout.STRIP3, "31.12.2026")
         File(dir, "tirinha-8-3-fotos-filme.png").outputStream().use { film.compress(Bitmap.CompressFormat.PNG, 100, it) }
         for ((layout, name) in listOf(BoothLayout.GRID to "tirinha-6-10x15-grade.png", BoothLayout.SINGLE to "tirinha-7-10x15-uma.png")) {
