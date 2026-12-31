@@ -70,12 +70,12 @@ object BoothStrip {
     /** Onde fica cada foto numa tirinha de largura [w] (altura 3w), ou no 10×15 do [layout]. */
     fun slots(w: Int, layout: BoothLayout = BoothLayout.STRIP): List<RectF> {
         when (layout) {
-            BoothLayout.STRIP -> {
+            BoothLayout.STRIP, BoothLayout.STRIP3 -> {
                 val m = w * 0.09f
                 val gap = w * 0.035f
                 val pw = w - 2 * m
                 val ph = pw / PHOTO_ASPECT
-                return (0 until 4).map { i ->
+                return (0 until layout.shots).map { i ->
                     val top = m + i * (ph + gap)
                     RectF(m, top, m + pw, top + ph)
                 }
@@ -103,7 +103,7 @@ object BoothStrip {
      * A tirinha: [photos] (até 4; faltando, fica o espaço vazio), o [text] já preenchido e o carimbo.
      * [w] é a largura em pixels; a altura é 3w.
      */
-    fun render(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int, layout: BoothLayout = BoothLayout.STRIP): Bitmap {
+    fun render(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int, layout: BoothLayout = BoothLayout.STRIP, date: String = year): Bitmap {
         val h = (w * layout.pageRatio).toInt()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
@@ -117,10 +117,14 @@ object BoothStrip {
         slots.forEachIndexed { i, r ->
             val p = photos.getOrNull(i)
             if (p == null) c.drawRect(r, empty)
-            else c.drawBitmap(p, centerCrop(p.width, p.height, layout.aspect), r, photoPaint)
+            else {
+                c.drawBitmap(p, centerCrop(p.width, p.height, layout.aspect), r, photoPaint)
+                if (style.light) lightLeak(c, r, i)
+                if (style.grain) grain(c, r, w)
+            }
         }
         if (layout.isPostcard) {
-            drawPostcardFoot(c, RectF(w * 0.06f, slots.maxOf { it.bottom } + w * 0.025f, w * 0.94f, h - w * 0.035f), style, theme, ink, text, year, brand, w)
+            drawPostcardFoot(c, RectF(w * 0.06f, slots.maxOf { it.bottom } + w * 0.025f, w * 0.94f, h - w * 0.035f), style, theme, ink, text, year, date, brand, w)
             return out
         }
         // Pé da tirinha: texto, carimbo e a marca do fotógrafo.
@@ -128,7 +132,7 @@ object BoothStrip {
         val foot = RectF(w * 0.09f, footTop, w * 0.91f, h - w * 0.05f)
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            typeface = typeface(style.font)
             textAlign = Paint.Align.CENTER
         }
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -138,8 +142,9 @@ object BoothStrip {
             textAlign = Paint.Align.CENTER
             textSize = w * 0.04f
         }
-        val hasStamp = style.stamp == Stamp.YEAR || (style.stamp == Stamp.LOGO && brand.logo != null)
-        val stampH = if (hasStamp) foot.height() * 0.38f else 0f
+        val hasStamp = style.stamp == Stamp.YEAR || style.stamp == Stamp.DATE || (style.stamp == Stamp.LOGO && brand.logo != null)
+        // Com 3 fotos o pé fica alto: o carimbo não cresce além de um tamanho de carimbo.
+        val stampH = if (hasStamp) minOf(foot.height() * 0.38f, w * 0.17f) else 0f
         val bylineH = if (brand.byline.isNotBlank()) small.textSize * 1.6f else 0f
         val textArea = foot.height() - stampH - bylineH
         if (text.isNotBlank()) {
@@ -149,15 +154,17 @@ object BoothStrip {
         }
         if (hasStamp) {
             val sTop = foot.top + textArea
-            if (style.stamp == Stamp.YEAR) {
+            if (style.stamp == Stamp.YEAR || style.stamp == Stamp.DATE) {
+                val label = if (style.stamp == Stamp.DATE) date else year
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = theme.accent.takeIf { style.paper == Paper.THEME } ?: ink
                     typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                     textAlign = Paint.Align.CENTER
-                    letterSpacing = 0.3f
+                    letterSpacing = if (style.stamp == Stamp.DATE) 0.12f else 0.3f
                     textSize = stampH * 0.6f
                 }
-                c.drawText(year, foot.centerX(), sTop + stampH / 2 - (p.descent() + p.ascent()) / 2, p)
+                fit(p, label, foot.width(), p.textSize)
+                c.drawText(label, foot.centerX(), sTop + stampH / 2 - (p.descent() + p.ascent()) / 2, p)
             } else brand.logo?.let { logo ->
                 val lh = stampH * 0.85f
                 val lw = (lh * logo.width / logo.height).coerceAtMost(foot.width() * 0.6f)
@@ -174,8 +181,8 @@ object BoothStrip {
     }
 
     /** Pé do 10×15: faixa larga e baixa, então texto, carimbo e marca em linhas proporcionais. */
-    private fun drawPostcardFoot(c: Canvas, foot: RectF, style: StripStyle, theme: BoothTheme, ink: Int, text: String, year: String, brand: Brand, w: Int) {
-        val hasStamp = style.stamp == Stamp.YEAR || (style.stamp == Stamp.LOGO && brand.logo != null)
+    private fun drawPostcardFoot(c: Canvas, foot: RectF, style: StripStyle, theme: BoothTheme, ink: Int, text: String, year: String, date: String, brand: Brand, w: Int) {
+        val hasStamp = style.stamp == Stamp.YEAR || style.stamp == Stamp.DATE || (style.stamp == Stamp.LOGO && brand.logo != null)
         val hasByline = brand.byline.isNotBlank()
         val parts = listOfNotNull(if (text.isNotBlank()) "text" to 0.5f else null, if (hasStamp) "stamp" to 0.3f else null, if (hasByline) "byline" to 0.2f else null)
         val total = parts.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(0.01f)
@@ -187,13 +194,14 @@ object BoothStrip {
                 "text" -> {
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = ink
-                        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                        typeface = typeface(style.font)
                         textAlign = Paint.Align.CENTER
                     }
                     fit(p, text, foot.width(), (rowH * 0.8f).coerceAtMost(w * 0.09f))
                     c.drawText(text, foot.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
                 }
-                "stamp" -> if (style.stamp == Stamp.YEAR) {
+                "stamp" -> if (style.stamp == Stamp.YEAR || style.stamp == Stamp.DATE) {
+                    val label = if (style.stamp == Stamp.DATE) date else year
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = theme.accent.takeIf { style.paper == Paper.THEME } ?: ink
                         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -201,7 +209,8 @@ object BoothStrip {
                         letterSpacing = 0.3f
                         textSize = (rowH * 0.7f).coerceAtMost(w * 0.05f)
                     }
-                    c.drawText(year, foot.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
+                    fit(p, label, foot.width(), p.textSize)
+                    c.drawText(label, foot.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
                 } else brand.logo?.let { logo ->
                     val lh = rowH * 0.85f
                     val lw = (lh * logo.width / logo.height).coerceAtMost(foot.width() * 0.5f)
@@ -221,6 +230,49 @@ object BoothStrip {
             }
             top += rowH
         }
+    }
+
+    fun typeface(font: Font): Typeface = when (font) {
+        Font.CLASSIC -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        Font.SCRIPT -> Typeface.create("cursive", Typeface.BOLD)
+        Font.MODERN -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    /** Grão de filme: ruído fixo (sempre o mesmo, para a prévia bater com a final) em mosaico. */
+    private val noise: Bitmap by lazy {
+        val n = 160
+        val rnd = java.util.Random(7)
+        val px = IntArray(n * n) {
+            val v = rnd.nextInt(256)
+            val a = 18 + rnd.nextInt(34)
+            (a shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun grain(c: Canvas, r: RectF, w: Int) {
+        val p = Paint().apply {
+            shader = android.graphics.BitmapShader(noise, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                // Mesmo tamanho de grão em relação à foto, na prévia pequena ou na impressão.
+                setLocalMatrix(android.graphics.Matrix().apply { setScale(w / 900f, w / 900f) })
+            }
+        }
+        c.drawRect(r, p)
+    }
+
+    /** Luz quente num canto (alterna de lado a cada foto) e um leve escurecer nas bordas. */
+    private fun lightLeak(c: Canvas, r: RectF, i: Int) {
+        val x = if (i % 2 == 0) r.left else r.right
+        val radius = maxOf(r.width(), r.height()) * 0.85f
+        c.save()
+        c.clipRect(r)
+        c.drawRect(r, Paint().apply {
+            shader = android.graphics.RadialGradient(x, r.top, radius, intArrayOf(0x99FF9A3C.toInt(), 0x33FF6A2C, 0x00FF6A2C), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        })
+        c.drawRect(r, Paint().apply {
+            shader = android.graphics.RadialGradient(r.centerX(), r.centerY(), maxOf(r.width(), r.height()) * 0.75f, intArrayOf(0x00000000, 0x00000000, 0x55000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        })
+        c.restore()
     }
 
     /** Diminui o texto até caber em [maxW] (começando em [maxSize]). */

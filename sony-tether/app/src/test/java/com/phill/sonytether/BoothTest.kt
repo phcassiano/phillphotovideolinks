@@ -178,6 +178,21 @@ class BoothTest {
     }
 
     @Test
+    fun filmTouchesDateAndThreePhotoStrip() {
+        val theme = BoothTheme.byId("ano-novo")
+        val plain = BoothStrip.render(shots, StripStyle(), theme, "Oi", "2027", brand, 300)
+        val film = BoothStrip.render(shots, StripStyle(grain = true, light = true), theme, "Oi", "2027", brand, 300)
+        val r = BoothStrip.slots(300)[0]
+        assertTrue(plain.getPixel(r.left.toInt() + 3, r.top.toInt() + 3) != film.getPixel(r.left.toInt() + 3, r.top.toInt() + 3))
+        // Mesma escolha, mesmo resultado: a prévia bate com a impressão.
+        assertTrue(film.sameAs(BoothStrip.render(shots, StripStyle(grain = true, light = true), theme, "Oi", "2027", brand, 300)))
+        val three = BoothStrip.slots(300, BoothLayout.STRIP3)
+        assertEquals(3, three.size)
+        assertEquals(900, BoothStrip.render(shots, StripStyle(stamp = Stamp.DATE), theme, "Oi", "2027", brand, 300, BoothLayout.STRIP3, "31.12.2026").height)
+        for (font in com.phill.sonytether.booth.Font.values()) assertNotNull(BoothStrip.typeface(font))
+    }
+
+    @Test
     fun layoutIsSaved() {
         val s = BoothSettings(RuntimeEnvironment.getApplication())
         assertEquals(BoothLayout.STRIP, s.layout)
@@ -241,6 +256,8 @@ class BoothTest {
         val story = BoothStrip.story(strip, BoothTheme.byId("ano-novo"), "Réveillon 2027", brand)
         File(dir, "tirinha-5-story.png").outputStream().use { story.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
+        val film = BoothStrip.render(shots.take(3), StripStyle(paper = Paper.WHITE, effect = Effect.RETRO, grain = true, light = true, stamp = Stamp.DATE, font = com.phill.sonytether.booth.Font.SCRIPT), BoothTheme.byId("ano-novo"), "Amigos para sempre", "2027", brand, 900, BoothLayout.STRIP3, "31.12.2026")
+        File(dir, "tirinha-8-3-fotos-filme.png").outputStream().use { film.compress(Bitmap.CompressFormat.PNG, 100, it) }
         for ((layout, name) in listOf(BoothLayout.GRID to "tirinha-6-10x15-grade.png", BoothLayout.SINGLE to "tirinha-7-10x15-uma.png")) {
             val card = BoothStrip.render(shots, StripStyle(paper = Paper.THEME, stamp = Stamp.YEAR), BoothTheme.byId("ano-novo"), "Feliz Ano Novo", "2027", brand, 1200, layout)
             File(dir, name).outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) }

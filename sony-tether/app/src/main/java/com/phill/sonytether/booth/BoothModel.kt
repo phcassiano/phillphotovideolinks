@@ -68,7 +68,10 @@ enum class Paper(val label: String) { WHITE("Clássica branca"), BLACK("Preta"),
 enum class Effect(val label: String) { COLOR("Cor"), PB("Preto e branco"), RETRO("Retrô"), WARM("Quente"), COLD("Frio") }
 
 /** Carimbo no pé da tirinha. */
-enum class Stamp(val label: String) { NONE("Sem carimbo"), YEAR("Ano"), LOGO("Logo") }
+enum class Stamp(val label: String) { NONE("Sem carimbo"), YEAR("Ano"), DATE("Data"), LOGO("Logo") }
+
+/** Letra do texto da tirinha. */
+enum class Font(val label: String) { CLASSIC("Clássica"), SCRIPT("Escrita à mão"), MODERN("Moderna") }
 
 /** Como a tirinha sai na impressora. */
 enum class StripPrint(val label: String) {
@@ -86,11 +89,13 @@ enum class StripPrint(val label: String) {
  */
 enum class BoothLayout(val label: String, val shots: Int, val aspect: Float, val pageRatio: Float, val noun: String) {
     STRIP("Tirinha (4 fotos)", 4, 4f / 3f, 3f, "tirinha"),
+    STRIP3("Tirinha (3 fotos)", 3, 4f / 3f, 3f, "tirinha"),
     GRID("10×15 com 4 fotos", 4, 3f / 4f, 1.5f, "foto"),
     SINGLE("10×15 com 1 foto", 1, 3f / 4f, 1.5f, "foto"),
     ;
 
-    val isPostcard get() = this != STRIP
+    val isPostcard get() = this == GRID || this == SINGLE
+    val isStrip get() = !isPostcard
 }
 
 /** O que o convidado escolheu na personalização. */
@@ -99,6 +104,11 @@ data class StripStyle(
     val effect: Effect = Effect.COLOR,
     val text: String = "",
     val stamp: Stamp = Stamp.NONE,
+    val font: Font = Font.CLASSIC,
+    /** Grão de filme por cima das fotos. */
+    val grain: Boolean = false,
+    /** Luz quente vazando no canto de cada foto, como filme antigo. */
+    val light: Boolean = false,
     /** -50..50. */
     val brightness: Int = 0,
 )
