@@ -367,6 +367,32 @@ class BoothTest {
         BoothActivity::class.java.getDeclaredMethod(name, *args.map { it.first }.toTypedArray()).apply { isAccessible = true }.invoke(activity, *args.map { it.second }.toTypedArray())
 
     @Test
+    @Config(sdk = [34], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun prepareFitsPhonePortrait() {
+        val app = RuntimeEnvironment.getApplication()
+        BoothSettings(app).themeId = "ano-novo"
+        val activity = Robolectric.buildActivity(BoothActivity::class.java).setup().get()
+        call(activity, "showPrepare")
+        val root = activity.window.decorView
+        root.measure(View.MeasureSpec.makeMeasureSpec(1233, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2673, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, 1233, 2673)
+        // Todos os botões e textos inteiros, dentro da tela, sem um cobrir o outro.
+        fun find(v: View, t: String): View? = when {
+            v is android.widget.TextView && v.text.toString().contains(t) -> v
+            v is android.view.ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it), t) }
+            else -> null
+        }
+        val boxes = listOf("Todo mundo no quadro?", "Começar as fotos", "Voltar", "Virar").map { t ->
+            val v = find(root, t)!!
+            val xy = IntArray(2).also { v.getLocationOnScreen(it) }
+            assertTrue("$t cortado", (v as android.widget.TextView).layout.lineCount <= 2 && v.layout.getEllipsisCount(0) == 0)
+            android.graphics.Rect(xy[0], xy[1], xy[0] + v.width, xy[1] + v.height).also { assertTrue("$t fora da tela: $it", it.left >= 0 && it.right <= 1233 && it.bottom <= 2673 && it.width() > 0) }
+        }
+        for (i in boxes.indices) for (j in i + 1 until boxes.size) assertFalse("sobrepostos $i $j", android.graphics.Rect.intersects(boxes[i], boxes[j]))
+        System.getProperty("screenshots")?.let { save(root, File(it, "tirinha-13-preparar-celular.png")) }
+    }
+
+    @Test
     fun screens() {
         val dir = System.getProperty("screenshots")?.let(::File)
         assumeTrue(dir != null)

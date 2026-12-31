@@ -790,36 +790,55 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
     private fun showPrepare() {
         setScreen(Screen.PREPARE)
+        // Em pé (celular, tablet em pé) tudo empilha e ocupa a largura; deitado, tudo numa linha.
+        val tall = portrait
+        val hint = if (layout == BoothLayout.BOOMERANG) "Toque em Começar: conta e grava 1,5 segundo. Mexam-se!"
+        else if (shots == 1) "Toque em Começar: conta e fotografa."
+        else "Toque em Começar: conta, fotografa e já conta a próxima, sozinho, até a ${shots}ª."
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(24), dp(24), dp(28))
+            setPadding(dp(if (tall) 14 else 24), dp(if (tall) 16 else 24), dp(if (tall) 14 else 24), dp(if (tall) 16 else 28))
             addView(stepper(0))
             addView(glass(LinearLayout(this@BoothActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                addView(big("Todo mundo no quadro?", 36f))
-                addView(big("Só sai na foto o que está dentro do retângulo dourado", 17f, Palette.TEXT, bold = false), ui.wrap(4))
+                addView(big("Todo mundo no quadro?", if (tall) 26f else 36f), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(big("Só sai na foto o que está dentro do retângulo dourado", if (tall) 14f else 17f, Palette.TEXT, bold = false), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
                 // Timer: quanto tempo cada contagem dura. Depois é tudo sozinho, foto atrás de foto.
                 addView(LinearLayout(this@BoothActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    addView(ui.text("Timer", 17f, Palette.GOLD, bold = true), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
+                    addView(ui.text("Timer", if (tall) 15f else 17f, Palette.GOLD, bold = true), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(10) })
                     val opts = listOf(3, 5, 10)
                     addView(chips(opts.map { "$it s" }, opts.indexOf(timer).coerceAtLeast(0)) { timer = opts[it] })
-                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14); gravity = Gravity.CENTER_HORIZONTAL })
-                addView(big(if (layout == BoothLayout.BOOMERANG) "Toque em Começar: conta e grava 1,5 segundo. Mexam-se!" else if (shots == 1) "Toque em Começar: conta e fotografa." else "Toque em Começar: conta, fotografa e já conta a próxima, sozinho, até a ${shots}ª.", 15f, Palette.TEXT2, bold = false), ui.wrap(10))
-            }), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (tall) 10 else 14); gravity = Gravity.CENTER_HORIZONTAL })
+                addView(big(hint, if (tall) 13f else 15f, Palette.TEXT2, bold = false), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            }), LinearLayout.LayoutParams(if (tall) MATCH_PARENT else WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (tall) 10 else 16) })
             addView(View(this@BoothActivity), LinearLayout.LayoutParams(1, 0, 1f))
-            addView(glass(LinearLayout(this@BoothActivity).apply {
+            val flip = {
+                front = !front
+                closeCamera()
+                openCamera()
+            }
+            if (tall) {
+                // Em pé: Começar grande em cima, Voltar e Virar lado a lado embaixo.
+                addView(LinearLayout(this@BoothActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(button("Começar as fotos", icon = com.phill.sonytether.R.drawable.ic_photo_camera) { startShooting() }.apply { minWidth = 0 }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    addView(LinearLayout(this@BoothActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        isBaselineAligned = false
+                        addView(button("Voltar", primary = false) { goHome() }.apply { minWidth = 0; textSize = 19f }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                        addView(button("Virar", primary = false, icon = com.phill.sonytether.R.drawable.ic_screen_rotation) { flip() }.apply { minWidth = 0; textSize = 19f }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+                    }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            } else addView(glass(LinearLayout(this@BoothActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
+                isBaselineAligned = false
                 addView(button("Voltar", primary = false) { goHome() })
-                addView(button("Virar", primary = false, icon = com.phill.sonytether.R.drawable.ic_screen_rotation) {
-                    front = !front
-                    closeCamera()
-                    openCamera()
-                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+                addView(button("Virar", primary = false, icon = com.phill.sonytether.R.drawable.ic_screen_rotation) { flip() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
                 addView(button("Começar as fotos", icon = com.phill.sonytether.R.drawable.ic_photo_camera) { startShooting() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
             }, radius = 44), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
