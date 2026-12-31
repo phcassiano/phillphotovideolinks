@@ -77,15 +77,14 @@ Nos ajustes da Cabine (segurar a engrenagem), seção **Moldura e logo do evento
 
 O logo e as molduras valem para a prévia, a impressão, o QR, o story e o GIF.
 
-## Cabine online (cadastro para baixar)
+## Cabine online (link no QR)
 
-Ajustes da Cabine › **Cabine online**: ligue "Entregar pelo site, com cadastro" e digite a chave da cabine
-(a mesma de `CABINE_CHAVE` no projeto "cabinedophill" do Vercel). Ao terminar cada sessão, a peça
-(tirinha, 10×15 ou GIF) sobe para https://cabinedophill.phillcassiano.com e o QR leva o convidado a
-`/f/<id>`: ele vê a prévia e, para baixar em alta, toca em "Seguir @<seu Instagram>" (de Ajustes ›
-Sua marca) e deixa nome e WhatsApp com aceite. Os cadastros ficam em `/admin` (planilha CSV e
-botão de WhatsApp). As fotos somem do site em 30 dias. O Instagram não permite conferir se a pessoa
-seguiu: o cadastro marca só que ela tocou no botão.
+Ajustes da Cabine › **Cabine online**: ligue "Entregar pelo site" e digite a chave da cabine (a mesma
+de `CABINE_CHAVE` no projeto "cabinedophill" do Vercel). Ao terminar cada sessão, a peça (tirinha,
+10×15 ou GIF) sobe para https://cabinedophill.phillcassiano.com e o QR leva o convidado a `/f/<id>`,
+onde ele vê a foto e baixa direto no celular, sem cadastro. A foto é apagada 24 h depois da primeira
+abertura (foto nunca aberta: 30 dias). Se houver Instagram em Ajustes › Sua marca, a página mostra
+um botão "Siga" (opcional, não bloqueia nada).
 
 Sem internet no tablet (ou chave errada), o QR volta para a rede local, como antes. O story continua
 pela rede local. Código do site: `cabine-site/`.

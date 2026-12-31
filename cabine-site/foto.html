@@ -14,42 +14,17 @@
   <h1 id="titulo">Sua foto da cabine</h1>
   <p class="sub" id="evento"></p>
 
-  <div class="foto"><img id="img" alt="Sua foto da cabine"><span class="selo" id="selo">Prévia</span></div>
+  <div class="foto" id="moldura"><img id="img" alt="Sua foto da cabine"></div>
 
-  <section class="card" id="trava">
-    <h2>Para baixar em alta qualidade</h2>
-    <div class="passo">
-      <div class="num" id="n1">1</div>
-      <div style="flex:1">
-        <div id="textoSeguir">Siga o fotógrafo no Instagram</div>
-        <a class="b ig" id="seguir" href="#" target="_blank" rel="noopener" style="margin-top:10px">Seguir no Instagram</a>
-      </div>
-    </div>
-    <div class="passo">
-      <div class="num" id="n2">2</div>
-      <form id="form" style="flex:1" novalidate>
-        <div>Diga quem é você</div>
-        <label for="nome">Seu nome</label>
-        <input type="text" id="nome" autocomplete="name" maxlength="80" required>
-        <label for="zap">WhatsApp com DDD</label>
-        <input type="tel" id="zap" autocomplete="tel" inputmode="tel" placeholder="(61) 99999-9999" maxlength="20" required>
-        <label for="ig">Seu Instagram (opcional)</label>
-        <input type="text" id="ig" autocomplete="off" autocapitalize="off" placeholder="@seuperfil" maxlength="40">
-        <label class="aceite"><input type="checkbox" id="aceite"><span id="textoAceite">Aceito receber minhas fotos e novidades do fotógrafo pelo WhatsApp. Posso pedir para sair quando quiser.</span></label>
-        <button class="b ouro" id="liberar" type="submit" disabled>Liberar minha foto</button>
-        <p class="erro" id="erro" role="alert"></p>
-      </form>
-    </div>
-  </section>
-
-  <section class="card oculto" id="pronto">
-    <h2>Pronto! A foto é sua</h2>
-    <p class="sub" id="dica">Toque em Baixar. No iPhone, se abrir a foto, toque e segure nela e escolha "Salvar".</p>
+  <section class="card" id="acoes">
     <a class="b ouro" id="baixar" href="#" download>Baixar foto</a>
-    <div class="linha2"><button class="b linha" id="compartilhar" type="button">Compartilhar</button><a class="b linha" id="perfil" href="#" target="_blank" rel="noopener">Ver o Instagram</a></div>
+    <div class="linha2"><button class="b linha" id="compartilhar" type="button">Compartilhar</button></div>
+    <p class="sub" id="dica" style="margin:14px 0 0;font-size:14px">No iPhone, se a foto abrir, toque e segure nela e escolha "Salvar na Fotos".</p>
+    <p class="erro" id="prazo" style="color:var(--gold)"></p>
+    <a class="b ig oculto" id="seguir" href="#" target="_blank" rel="noopener" style="margin-top:14px">Siga no Instagram</a>
   </section>
 
-  <p class="mini">As fotos ficam no ar por 30 dias. <a href="/privacidade">Privacidade</a></p>
+  <p class="mini"><a href="/privacidade">Privacidade</a></p>
 </main>
 <script src="/foto.js"></script>
 </body>

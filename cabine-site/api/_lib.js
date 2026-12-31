@@ -1,8 +1,9 @@
 // Peças comuns da Cabine online: armazenamento (Vercel Blob privado), ids, chaves e respostas.
 const crypto = require("crypto");
 
-/** Fotos somem sozinhas depois de 30 dias; os cadastros ficam. */
+/** Foto nunca aberta some sozinha em 30 dias; depois de aberta, some em 24 h. */
 const DIAS_FOTO = 30;
+const PRAZO_ABERTA_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 4 * 1024 * 1024;
 
 // Trocável nos testes por um armazenamento em memória.
@@ -57,9 +58,48 @@ function iguais(a, b) {
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
 }
 
-/** Senha de download da foto (liberada depois do cadastro). */
-function ficha(id) {
-  return crypto.createHmac("sha256", process.env.CABINE_SEGREDO || "").update("baixar:" + id).digest("base64url").slice(0, 22);
+/** Apaga todos os arquivos de uma foto. */
+async function apagar(id) {
+  const blobs = await list(`f/${id}/`);
+  if (blobs.length) await store.sdk().del(blobs.map((b) => b.url || b.pathname));
+}
+
+/**
+ * Dados da foto se ela ainda vale; null se não existe ou se já passou 24 h da primeira abertura
+ * (aí apaga na hora). [abrir]: marca agora como a primeira abertura, se ainda não foi aberta.
+ */
+async function vigente(id, abrir = false, agora = Date.now()) {
+  const m = await read(`f/${id}/meta.json`);
+  if (!m) return null;
+  const meta = JSON.parse(m.data.toString("utf8"));
+  let aberto = await read(`f/${id}/aberto.json`);
+  if (!aberto && abrir) {
+    await put(`f/${id}/aberto.json`, JSON.stringify({ quando: new Date(agora).toISOString() }), "application/json", DIAS_FOTO).catch(() => null);
+    aberto = await read(`f/${id}/aberto.json`);
+  }
+  if (aberto) {
+    meta.aberto = JSON.parse(aberto.data.toString("utf8")).quando;
+    meta.expira = new Date(Date.parse(meta.aberto) + PRAZO_ABERTA_MS).toISOString();
+    if (agora >= Date.parse(meta.expira)) {
+      await apagar(id).catch((e) => console.error("apagar", id, e));
+      return null;
+    }
+  }
+  return meta;
+}
+
+/** Varre o armazenamento e apaga as fotos abertas há mais de 24 h. Devolve quantas apagou. */
+async function varrer(agora = Date.now()) {
+  const blobs = await list("f/");
+  const vencidas = new Set();
+  for (const b of blobs) {
+    if (!b.pathname.endsWith("/aberto.json")) continue;
+    const quando = b.uploadedAt ? new Date(b.uploadedAt).getTime() : NaN;
+    if (agora - quando >= PRAZO_ABERTA_MS) vencidas.add(b.pathname.split("/")[1]);
+  }
+  const alvo = blobs.filter((b) => vencidas.has(b.pathname.split("/")[1]));
+  if (alvo.length) await store.sdk().del(alvo.map((b) => b.url || b.pathname));
+  return vencidas.size;
 }
 
 function json(res, status, body) {
@@ -97,4 +137,4 @@ function query(req) {
 const limpa = (s, n) => String(s || "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
 const arroba = (s) => limpa(s, 40).replace(/^@+/, "").replace(/[^A-Za-z0-9._]/g, "");
 
-module.exports = { DIAS_FOTO, MAX_BYTES, store, put, read, list, novoId, idValido, iguais, ficha, json, corpo, corpoJson, query, limpa, arroba };
+module.exports = { DIAS_FOTO, PRAZO_ABERTA_MS, MAX_BYTES, store, put, read, list, novoId, idValido, iguais, apagar, vigente, varrer, json, corpo, corpoJson, query, limpa, arroba };

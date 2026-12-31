@@ -39,6 +39,10 @@ module.exports = async (req, res) => {
     console.error("upload", e);
     return L.json(res, 502, { erro: "não consegui guardar a foto" });
   }
+  // Aproveita o envio (que acontece toda hora no evento) para apagar as fotos vencidas.
+  try {
+    require("@vercel/functions").waitUntil(L.varrer().catch((e) => console.error("varrer", e)));
+  } catch (e) {}
   const base = process.env.CABINE_URL || `https://${req.headers.host}`;
   return L.json(res, 200, { id, url: `${base}/f/${id}` });
 };
