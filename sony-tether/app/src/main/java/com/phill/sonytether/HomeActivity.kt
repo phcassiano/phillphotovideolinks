@@ -21,7 +21,7 @@ import android.widget.ScrollView
  */
 class HomeActivity : Activity() {
 
-    enum class Mode(val key: String) { PHOTOGRAPHER("revela"), CABINE("cabine"), AUTO("auto") }
+    enum class Mode(val key: String) { PHOTOGRAPHER("revela"), CABINE("cabine"), BOOTH("tirinha"), AUTO("auto") }
 
     private val ui by lazy { Ui(this) }
 
@@ -29,7 +29,7 @@ class HomeActivity : Activity() {
         super.onCreate(savedInstanceState)
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             // O Auto usa a câmera do celular: câmera no cabo abre o último modo de câmera no cabo.
-            open(lastMode(this)?.takeIf { it != Mode.AUTO } ?: Mode.PHOTOGRAPHER, intent)
+            open(lastMode(this)?.takeIf { it != Mode.AUTO && it != Mode.BOOTH } ?: Mode.PHOTOGRAPHER, intent)
             return
         }
         buildUi()
@@ -39,7 +39,7 @@ class HomeActivity : Activity() {
         val dp = ui::dp
         // Lado a lado só se couberem (tablet deitado); em pé, um embaixo do outro. A coluna nunca passa da tela.
         val width = resources.configuration.screenWidthDp
-        val landscape = width >= 900
+        val landscape = width >= 1100
         val cards = LinearLayout(this).apply {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             addView(
@@ -53,10 +53,19 @@ class HomeActivity : Activity() {
             )
             addView(
                 card(
-                    R.drawable.ic_auto_awesome, "Revela Cabine",
+                    R.drawable.ic_auto_awesome, "Eventos Pro",
                     "Para o convidado",
                     "A foto aparece grande, o convidado escolhe o filtro e baixa no celular pelo QR Code. Também envia e imprime na hora.",
                     Mode.CABINE,
+                ),
+                if (landscape) LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(20) } else ui.wrap(16),
+            )
+            addView(
+                card(
+                    R.drawable.ic_photo_library, "Cabine de Fotos",
+                    "O convidado se fotografa",
+                    "Tablet ou celular no suporte: 4 fotos com contagem e poses, a tirinha montada pelo convidado, impressa, no celular pelo QR ou em versão story.",
+                    Mode.BOOTH,
                 ),
                 if (landscape) LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(20) } else ui.wrap(16),
             )
@@ -87,7 +96,7 @@ class HomeActivity : Activity() {
             addView(ScrollView(this@HomeActivity).apply {
                 isFillViewport = true
                 addView(FrameLayout(this@HomeActivity).apply {
-                    addView(column, FrameLayout.LayoutParams(if (width >= 1040) dp(980) else MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+                    addView(column, FrameLayout.LayoutParams(if (width >= 1260) dp(1200) else MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
                 })
             }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         })
@@ -118,6 +127,7 @@ class HomeActivity : Activity() {
         val target = Intent(this, when (mode) {
             Mode.CABINE -> CabineActivity::class.java
             Mode.AUTO -> com.phill.sonytether.auto.AutoActivity::class.java
+            Mode.BOOTH -> com.phill.sonytether.booth.BoothActivity::class.java
             Mode.PHOTOGRAPHER -> MainActivity::class.java
         })
         usb?.let {

@@ -27,10 +27,10 @@ import java.io.FileOutputStream
 object PhotoPrinting {
     val SELPHY_POSTCARD: PrintAttributes.MediaSize = PrintAttributes.MediaSize.JPN_HAGAKI
 
-    fun print(context: Context, jobName: String, pages: List<Uri>) {
+    fun print(context: Context, jobName: String, pages: List<Uri>, media: PrintAttributes.MediaSize = SELPHY_POSTCARD) {
         val manager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
         val attributes = PrintAttributes.Builder()
-            .setMediaSize(SELPHY_POSTCARD)
+            .setMediaSize(media)
             .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .build()

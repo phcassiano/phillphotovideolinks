@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
- * Revela Cabine: a foto aparece grande assim que é tirada e o convidado escolhe o filtro na
+ * Eventos Pro (antiga Revela Cabine): a foto aparece grande assim que é tirada e o convidado escolhe o filtro na
  * hora, tocando nas miniaturas. Quando chega a foto seguinte, a anterior é salva sozinha com o
  * filtro escolhido; Salvar, Compartilhar e Imprimir ficam à mão.
  */
@@ -818,7 +818,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
         if (framedMode) {
             save(shot, announce = false) { uri ->
                 uri ?: return@save
-                runCatching { PhotoPrinting.print(this, "Revela Cabine", listOf(uri)) }
+                runCatching { PhotoPrinting.print(this, "Eventos Pro", listOf(uri)) }
             }
             return
         }
@@ -835,7 +835,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                         return@post
                     }
                     page?.let { shot.extras += it }
-                    page?.let { runCatching { PhotoPrinting.print(this, "Revela Cabine", listOf(it)) } }
+                    page?.let { runCatching { PhotoPrinting.print(this, "Eventos Pro", listOf(it)) } }
                         ?: Toast.makeText(this, "Não consegui montar a impressão.", Toast.LENGTH_LONG).show()
                 }
             }
@@ -1085,7 +1085,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
             addView(ui.row(R.drawable.ic_key, "Inserir chave de ativação", onClick = close { askForKey() }), ui.matchWidth(48, 8))
             addView(ui.row(R.drawable.ic_photo_camera, "Trocar para o Revela (modo fotógrafo)", onClick = close { HomeActivity.switchMode(this@CabineActivity) }), ui.matchWidth(48, 16))
             addView(ui.row(R.drawable.ic_bug_report, "Diagnóstico", onClick = close { showDiagnostics() }), ui.matchWidth(48, 8))
-            addView(ui.text("Revela Cabine ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(12))
+            addView(ui.text("Eventos Pro ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3), ui.wrap(12))
         }
         dialog = AlertDialog.Builder(this)
             .setTitle("Ajustes")
@@ -1186,7 +1186,7 @@ class CabineActivity : Activity(), CameraSession.Listener {
                 Thread {
                     val error = license.activate(text)
                     main.post {
-                        Toast.makeText(this, error ?: "Revela Cabine ativada.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, error ?: "Eventos Pro ativado.", Toast.LENGTH_LONG).show()
                         if (error == null) tryReconnect()
                     }
                 }.start()

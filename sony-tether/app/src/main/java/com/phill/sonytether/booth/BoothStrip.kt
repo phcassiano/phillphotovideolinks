@@ -1,0 +1,228 @@
+package com.phill.sonytether.booth
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+
+/**
+ * Monta a tirinha (4 fotos em pé numa faixa 1:3, com o texto e o carimbo no pé), a página de
+ * impressão e a versão story 1080×1920. Tudo no aparelho, com Canvas.
+ */
+object BoothStrip {
+    /** Proporção de cada foto na tirinha: deitada 4:3, como nas cabines clássicas. */
+    const val PHOTO_ASPECT = 4f / 3f
+
+    class Brand(val byline: String, val logo: Bitmap?)
+
+    private fun colors(style: StripStyle, theme: BoothTheme): Pair<Int, Int> = when (style.paper) {
+        Paper.WHITE -> 0xFFFFFFFF.toInt() to 0xFF222222.toInt()
+        Paper.BLACK -> 0xFF111111.toInt() to 0xFFFFFFFF.toInt()
+        Paper.THEME -> theme.paper to theme.ink
+    }
+
+    /** Matriz de cor do efeito e do brilho escolhidos. */
+    fun matrix(effect: Effect, brightness: Int): ColorMatrix {
+        val m = ColorMatrix()
+        when (effect) {
+            Effect.COLOR -> {}
+            Effect.PB -> {
+                m.setSaturation(0f)
+                m.postConcat(contrast(1.15f))
+            }
+            Effect.RETRO -> {
+                m.setSaturation(0.55f)
+                m.postConcat(ColorMatrix(floatArrayOf(1.08f, 0f, 0f, 0f, 18f, 0f, 1.0f, 0f, 0f, 10f, 0f, 0f, 0.82f, 0f, 4f, 0f, 0f, 0f, 1f, 0f)))
+                m.postConcat(contrast(0.9f))
+            }
+            Effect.WARM -> m.set(floatArrayOf(1.08f, 0f, 0f, 0f, 6f, 0f, 1.02f, 0f, 0f, 2f, 0f, 0f, 0.88f, 0f, 0f, 0f, 0f, 0f, 1f, 0f))
+            Effect.COLD -> m.set(floatArrayOf(0.9f, 0f, 0f, 0f, 0f, 0f, 1.0f, 0f, 0f, 2f, 0f, 0f, 1.1f, 0f, 8f, 0f, 0f, 0f, 1f, 0f))
+        }
+        if (brightness != 0) {
+            val b = brightness.coerceIn(-50, 50) * 1.4f
+            m.postConcat(ColorMatrix(floatArrayOf(1f, 0f, 0f, 0f, b, 0f, 1f, 0f, 0f, b, 0f, 0f, 1f, 0f, b, 0f, 0f, 0f, 1f, 0f)))
+        }
+        return m
+    }
+
+    private fun contrast(c: Float): ColorMatrix {
+        val t = 128f * (1f - c)
+        return ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, t, 0f, c, 0f, 0f, t, 0f, 0f, c, 0f, t, 0f, 0f, 0f, 1f, 0f))
+    }
+
+    /** O pedaço central de [src] na proporção [aspect] (largura/altura). */
+    fun centerCrop(w: Int, h: Int, aspect: Float): Rect {
+        return if (w.toFloat() / h > aspect) {
+            val cw = (h * aspect).toInt()
+            Rect((w - cw) / 2, 0, (w - cw) / 2 + cw, h)
+        } else {
+            val ch = (w / aspect).toInt()
+            Rect(0, (h - ch) / 2, w, (h - ch) / 2 + ch)
+        }
+    }
+
+    /** Onde fica cada foto numa tirinha de largura [w] (altura 3w). */
+    fun slots(w: Int): List<RectF> {
+        val m = w * 0.09f
+        val gap = w * 0.035f
+        val pw = w - 2 * m
+        val ph = pw / PHOTO_ASPECT
+        return (0 until 4).map { i ->
+            val top = m + i * (ph + gap)
+            RectF(m, top, m + pw, top + ph)
+        }
+    }
+
+    /**
+     * A tirinha: [photos] (até 4; faltando, fica o espaço vazio), o [text] já preenchido e o carimbo.
+     * [w] é a largura em pixels; a altura é 3w.
+     */
+    fun render(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int): Bitmap {
+        val h = w * 3
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val (bg, ink) = colors(style, theme)
+        c.drawColor(bg)
+        val photoPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(matrix(style.effect, style.brightness))
+        }
+        val empty = Paint().apply { color = if (bg == 0xFFFFFFFF.toInt()) 0xFFE6E6E6.toInt() else 0x33FFFFFF }
+        val slots = slots(w)
+        slots.forEachIndexed { i, r ->
+            val p = photos.getOrNull(i)
+            if (p == null) c.drawRect(r, empty)
+            else c.drawBitmap(p, centerCrop(p.width, p.height, PHOTO_ASPECT), r, photoPaint)
+        }
+        // Pé da tirinha: texto, carimbo e a marca do fotógrafo.
+        val footTop = slots.last().bottom + w * 0.03f
+        val foot = RectF(w * 0.09f, footTop, w * 0.91f, h - w * 0.05f)
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            alpha = 170
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+            textSize = w * 0.04f
+        }
+        val hasStamp = style.stamp == Stamp.YEAR || (style.stamp == Stamp.LOGO && brand.logo != null)
+        val stampH = if (hasStamp) foot.height() * 0.38f else 0f
+        val bylineH = if (brand.byline.isNotBlank()) small.textSize * 1.6f else 0f
+        val textArea = foot.height() - stampH - bylineH
+        if (text.isNotBlank()) {
+            fit(title, text, foot.width(), textArea * 0.55f)
+            val y = foot.top + textArea / 2 - (title.descent() + title.ascent()) / 2
+            c.drawText(text, foot.centerX(), y, title)
+        }
+        if (hasStamp) {
+            val sTop = foot.top + textArea
+            if (style.stamp == Stamp.YEAR) {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = theme.accent.takeIf { style.paper == Paper.THEME } ?: ink
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textAlign = Paint.Align.CENTER
+                    letterSpacing = 0.3f
+                    textSize = stampH * 0.6f
+                }
+                c.drawText(year, foot.centerX(), sTop + stampH / 2 - (p.descent() + p.ascent()) / 2, p)
+            } else brand.logo?.let { logo ->
+                val lh = stampH * 0.85f
+                val lw = (lh * logo.width / logo.height).coerceAtMost(foot.width() * 0.6f)
+                val lh2 = lw * logo.height / logo.width
+                val r = RectF(foot.centerX() - lw / 2, sTop + (stampH - lh2) / 2, foot.centerX() + lw / 2, sTop + (stampH + lh2) / 2)
+                c.drawBitmap(logo, null, r, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            }
+        }
+        if (brand.byline.isNotBlank()) {
+            fit(small, brand.byline, foot.width(), small.textSize)
+            c.drawText(brand.byline, foot.centerX(), foot.bottom - small.descent(), small)
+        }
+        return out
+    }
+
+    /** Diminui o texto até caber em [maxW] (começando em [maxSize]). */
+    private fun fit(p: Paint, text: String, maxW: Float, maxSize: Float) {
+        p.textSize = maxSize
+        val tw = p.measureText(text)
+        if (tw > maxW) p.textSize = maxSize * maxW / tw
+    }
+
+    /** Página para a impressora: duas tirinhas lado a lado (10×15 em pé) ou a tirinha sozinha. */
+    fun printPage(strip: Bitmap, mode: StripPrint): Bitmap {
+        if (mode == StripPrint.STRIP) return strip
+        val page = Bitmap.createBitmap(strip.width * 2, strip.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(page)
+        c.drawBitmap(strip, 0f, 0f, null)
+        c.drawBitmap(strip, strip.width.toFloat(), 0f, null)
+        // Marca de corte bem fina no meio, só em cima e embaixo.
+        val cut = Paint().apply { color = 0x55888888; strokeWidth = 2f }
+        val x = strip.width.toFloat()
+        c.drawLine(x, 0f, x, strip.height * 0.01f, cut)
+        c.drawLine(x, strip.height * 0.99f, x, strip.height.toFloat(), cut)
+        return page
+    }
+
+    /** Versão story 1080×1920: a tirinha no meio, o texto do evento e a marca do fotógrafo. */
+    fun story(strip: Bitmap, theme: BoothTheme, event: String, brand: Brand): Bitmap {
+        val w = 1080
+        val h = 1920
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val bg = Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(), theme.paper, darker(theme.paper), Shader.TileMode.CLAMP) }
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bg)
+        val sh = 1480f
+        val sw = sh / 3f
+        val left = (w - sw) / 2
+        val top = 170f
+        c.save()
+        c.rotate(-3f, w / 2f, top + sh / 2)
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+        c.drawRect(left + 14, top + 20, left + sw + 14, top + sh + 20, shadow)
+        c.drawBitmap(strip, null, RectF(left, top, left + sw, top + sh), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        c.restore()
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = theme.ink
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
+        if (event.isNotBlank()) {
+            fit(ink, event, w * 0.86f, 64f)
+            c.drawText(event, w / 2f, 110f, ink)
+        }
+        var y = top + sh + 120f
+        brand.logo?.let { logo ->
+            val lh = 110f
+            val lw = (lh * logo.width / logo.height).coerceAtMost(w * 0.5f)
+            val lh2 = lw * logo.height / logo.width
+            c.drawBitmap(logo, null, RectF(w / 2f - lw / 2, y - 60, w / 2f + lw / 2, y - 60 + lh2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            y += lh2
+        }
+        if (brand.byline.isNotBlank()) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.ink
+                alpha = 210
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            fit(p, brand.byline, w * 0.86f, 44f)
+            c.drawText(brand.byline, w / 2f, y.coerceAtMost(h - 60f), p)
+        }
+        return out
+    }
+
+    private fun darker(color: Int): Int {
+        val r = ((color shr 16) and 0xFF) * 6 / 10
+        val g = ((color shr 8) and 0xFF) * 6 / 10
+        val b = (color and 0xFF) * 6 / 10
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}

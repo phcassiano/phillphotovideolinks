@@ -373,7 +373,7 @@ class CabineScreenshotTest {
         settle()
         save(activity.window.decorView, File(dir, "0-tela-de-abertura.png"))
         // Tocar na Cabine abre a Cabine e fecha a escolha.
-        activity.window.decorView.findViewWithContentDescription("Revela Cabine")!!.performClick()
+        activity.window.decorView.findViewWithContentDescription("Eventos Pro")!!.performClick()
         val next = shadowOf(activity).nextStartedActivity
         org.junit.Assert.assertEquals(CabineActivity::class.java.name, next.component?.className)
         org.junit.Assert.assertTrue(activity.isFinishing)
@@ -388,7 +388,7 @@ class CabineScreenshotTest {
         val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
         settle()
         val root = activity.window.decorView
-        for (name in listOf("Revela", "Revela Cabine")) {
+        for (name in listOf("Revela", "Eventos Pro", "Cabine de Fotos")) {
             val card = root.findViewWithContentDescription(name)!!
             val at = IntArray(2).also { card.getLocationInWindow(it) }
             org.junit.Assert.assertTrue("$name cabe na largura", at[0] >= 0 && at[0] + card.width <= root.width)

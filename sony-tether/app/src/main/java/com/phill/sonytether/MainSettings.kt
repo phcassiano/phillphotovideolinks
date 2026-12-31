@@ -152,7 +152,7 @@ internal fun MainActivity.showSettings() {
                 followCurrentPhoto()
             }
         })
-        addView(ui.row(R.drawable.ic_auto_awesome, "Trocar para a Revela Cabine (modo convidado)", onClick = close { HomeActivity.switchMode(this@showSettings) }), ui.matchWidth(48, 22))
+        addView(ui.row(R.drawable.ic_auto_awesome, "Trocar de modo (Eventos Pro, Cabine de Fotos, Auto)", onClick = close { HomeActivity.switchMode(this@showSettings) }), ui.matchWidth(48, 22))
         // Diagnóstico escondido: cinco toques na versão (só para o suporte).
         var taps = 0
         addView(ui.text("Revela ${BuildConfig.VERSION_NAME}", 12f, Palette.TEXT3).apply {

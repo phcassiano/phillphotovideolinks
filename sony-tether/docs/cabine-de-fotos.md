@@ -1,0 +1,51 @@
+# Cabine de Fotos (`booth/`)
+
+O convidado se fotografa sozinho com a câmera do tablet ou celular: 4 fotos guiadas, a tirinha
+montada por ele e a entrega impressa, no celular (QR na rede local) ou em versão story. Tudo offline.
+O antigo modo "Revela Cabine" (câmera Sony no cabo, filtro na hora) agora se chama **Eventos Pro**.
+
+## Fluxo
+
+1. **Início**: nome do evento, "Fotos por <estúdio>", botão **Entrar na cabine** e os temas (Ano Novo,
+   Casamento, Aniversário, Formatura, Corporativo, Livre), se o fotógrafo deixar o convidado escolher.
+2. **Pagamento** (só com cobrança ligada): pago por sessão (QR do Pix com a chave dos Ajustes de vendas;
+   o fotógrafo confirma com a senha, ou segurando o botão se não houver senha) ou código (cada código
+   libera uma sessão). Grátis pula esta tela.
+3. **Preparação**: prévia espelhada em tela cheia, com o retângulo 4:3 da foto, "Todo mundo no quadro?" e **Começar**.
+4. **4 fotos**: pose do tema em letra grande, contagem 3-2-1 (número grande e bip), tela branca no clique
+   (flash de tela), som do obturador e a miniatura embaixo. Depois de cada foto: **Refazer esta** ou
+   **Próxima** (segue sozinho em 3,5 s; na última, em 6 s).
+5. **Personalização**: papel (branco, preto, cor do tema), efeito (cor, P&B, retrô, quente, frio), texto
+   da tirinha, carimbo (ano ou logo) e brilho, com a prévia ao vivo.
+6. **Entrega**: **Imprimir**, **Salvar no celular** (QR), **Versão story** (1080×1920) e **Terminar**.
+   Volta sozinho ao início (45 s padrão, contados desde o último toque).
+
+## Galeria do Revela
+
+Cada evento tem uma sessão "Cabine de Fotos · <evento>" na galeria do modo fotógrafo, com as 4 fotos
+originais (não espelhadas) e a tirinha (marcada com ♥). A página de impressão vai para a subpasta
+Impressao e o story para Story.
+
+## Ajustes do fotógrafo
+
+Segure o nome do evento na tela inicial (pede a senha, se houver): evento, tema padrão, texto e poses do
+tema (`{evento}` e `{data}`), contagem 3/5/10 s, flash de tela, som, câmera da frente ou de trás,
+cobrança (grátis, paga, código), valor, códigos, senha, impressão automática, tamanho (duas tirinhas no
+10×15 para cortar, ou tirinha 5×15), cópias, tempo para voltar, modo quiosque (fixa o app na tela),
+contagem de sessões do dia. Logo, estúdio e Instagram vêm da marca do modo fotógrafo. O Wi-Fi do QR é o
+mesmo do Eventos Pro.
+
+## Erros
+
+Câmera ocupada ou sem resposta: aviso com **Tentar de novo** e **Voltar ao início**. Impressora que não
+responde: aviso e o QR. Sessão abandonada por 3 minutos volta ao início.
+
+## Testes
+
+`BoothTest`: cobrança (grátis nunca para; pago nunca entrega sem liberar; cada código vale uma vez),
+texto do tema, poses próprias, proporção da tirinha e das fotos, efeitos, página dupla, story e as
+capturas `design/tirinha-*.png` (com fotos de mentira).
+
+## Fora desta versão
+
+Filtros de rosto e realidade aumentada, publicação automática em redes, busca por rosto, iOS.
