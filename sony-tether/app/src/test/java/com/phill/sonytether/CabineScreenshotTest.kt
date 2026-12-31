@@ -396,6 +396,22 @@ class CabineScreenshotTest {
         save(root, File(dir, "0-tela-de-abertura-em-pe.png"))
     }
 
+    /** Celular: lista compacta, com o atalho do último modo em cima. */
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-port-xxhdpi")
+    fun homeScreenPhone() {
+        val dir = System.getProperty("screenshots")?.let(::File)
+        assumeTrue(dir != null)
+        HomeActivity.remember(androidx_context(), HomeActivity.Mode.AUTO)
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup().get()
+        settle()
+        val root = activity.window.decorView
+        for (name in listOf("Revela", "Eventos Pro", "Cabine de Fotos", "Revela Auto", "Continuar em Revela Auto")) {
+            org.junit.Assert.assertNotNull(name, root.findViewWithContentDescription(name))
+        }
+        save(root, File(dir, "0-tela-de-abertura-celular.png"))
+    }
+
     /** QR na tela: primeiro o Wi-Fi do tablet, depois o link da foto. */
     @Test
     fun qrForTheGuest() = qrScreen("cabine-8-qr.png", buttons = true)
