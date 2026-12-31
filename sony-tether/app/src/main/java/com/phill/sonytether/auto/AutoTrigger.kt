@@ -76,7 +76,12 @@ data class AutoSettings(
     /** Faixa em volta da linha (0..1) que não muda o lado: quem fica parado em cima dela não dispara. */
     val band: Float = 0.02f,
     /** Velocidade mínima atravessando a linha, em imagens por segundo: público parado e braço mexendo não contam. */
-    val minSpeed: Float = 0.08f,
+    val minSpeed: Float = 0.05f,
+    /**
+     * O ponto do atleta que cruza a linha: os pés (true; corrida, chegada: é onde ele está no chão,
+     * e anda mesmo quando ele vem de frente para o celular) ou o centro do corpo (false; salto).
+     */
+    val feet: Boolean = true,
 ) {
     fun clamped() = copy(
         burst = burst.coerceIn(1, MAX_BURST),
@@ -104,6 +109,8 @@ class Tracker(private val maxDistance: Float = 0.18f, private val maxMissingMs: 
         /** Velocidade (imagens por segundo), média suave. */
         var vx = 0f
         var vy = 0f
+        /** Velocidade de baixo da caixa (os pés): quem vem de frente cresce para baixo. */
+        var vb = 0f
         /** Quadros em que apareceu. */
         var hits = 1
         /** Confiança e altura médias: um quadro ruim não derruba a pessoa. */
@@ -122,7 +129,7 @@ class Tracker(private val maxDistance: Float = 0.18f, private val maxMissingMs: 
     val tracks = ArrayList<Track>()
 
     /** Devolve, para cada caixa, a pessoa a que ela pertence e o lado da linha onde estava antes. */
-    fun update(now: Long, boxes: List<Box>, line: Line, band: Float = 0f, leadMs: Long = 0): List<Pair<Track, Int>> {
+    fun update(now: Long, boxes: List<Box>, line: Line, band: Float = 0f, leadMs: Long = 0, feet: Boolean = false): List<Pair<Track, Int>> {
         tracks.removeAll { now - it.lastSeen > maxMissingMs }
         // Todos os pares possíveis, do mais parecido para o menos.
         val pairs = ArrayList<Triple<Float, Track, Box>>()
@@ -142,23 +149,24 @@ class Tracker(private val maxDistance: Float = 0.18f, private val maxMissingMs: 
             if (t in usedT || b in usedB) continue
             usedT += t
             usedB += b
-            out += t to move(t, b, now, line, band, leadMs)
+            out += t to move(t, b, now, line, band, leadMs, feet)
         }
         for (b in boxes.sortedByDescending { it.height }) {
             if (b in usedB) continue
-            val t = Track(nextId++, b.cx, b.cy, b, now, sideOf(line, b.cx, b.cy, band, 0))
+            val t = Track(nextId++, b.cx, b.cy, b, now, sideOf(line, b.cx, if (feet) b.bottom else b.cy, band, 0))
             tracks += t
             out += t to t.side
         }
         return out
     }
 
-    private fun move(t: Track, b: Box, now: Long, line: Line, band: Float, leadMs: Long): Int {
+    private fun move(t: Track, b: Box, now: Long, line: Line, band: Float, leadMs: Long, feet: Boolean): Int {
         val dt = (now - t.lastSeen) / 1000f
         if (dt > 0.001f) {
             val a = if (t.hits == 1) 1f else 0.5f
             t.vx += a * ((b.cx - t.x) / dt - t.vx)
             t.vy += a * ((b.cy - t.y) / dt - t.vy)
+            t.vb += a * ((b.bottom - t.box.bottom) / dt - t.vb)
         }
         t.x = b.cx
         t.y = b.cy
@@ -170,7 +178,8 @@ class Tracker(private val maxDistance: Float = 0.18f, private val maxMissingMs: 
         val before = t.side
         // Onde a pessoa vai estar quando a câmera expuser a foto: dispara antes para ela sair na linha.
         val lead = if (t.hits >= 3) leadMs.coerceIn(0, 500) / 1000f else 0f
-        t.side = sideOf(line, b.cx + t.vx * lead, b.cy + t.vy * lead, band, before)
+        t.side = if (feet) sideOf(line, b.cx + t.vx * lead, b.bottom + t.vb * lead, band, before)
+        else sideOf(line, b.cx + t.vx * lead, b.cy + t.vy * lead, band, before)
         return before
     }
 
@@ -239,6 +248,9 @@ class AutoEngine(settings: AutoSettings = AutoSettings(), private val log: (Auto
         private set
 
     val tracker = Tracker()
+
+    /** Caminhos de quem passou com o Auto armado (teste ou de verdade), para sugerir a linha. */
+    val advisor = LineAdvisor()
     private val shots = ArrayDeque<Long>()
     var sessionShots = 0
         private set
@@ -296,7 +308,8 @@ class AutoEngine(settings: AutoSettings = AutoSettings(), private val log: (Auto
     fun onFrame(now: Long, boxes: List<Box>): Int {
         val s = settings
         if (state == AutoState.COOLDOWN && now - lastFire >= s.cooldownMs) state = if (test) AutoState.TEST else AutoState.ARMED
-        val matched = tracker.update(now, boxes, s.line, s.band, leadMs)
+        val matched = tracker.update(now, boxes, s.line, s.band, leadMs, s.feet)
+        if (armed) advisor.record(now, tracker.tracks)
         if (!armed) {
             waiting.clear()
             return 0
@@ -317,7 +330,7 @@ class AutoEngine(settings: AutoSettings = AutoSettings(), private val log: (Auto
             // Cruzou: de [from] para [side].
             track.fired = true
             val b = track.box
-            val speed = abs(s.line.across(track.vx, track.vy))
+            val speed = abs(s.line.across(track.vx, if (s.feet) track.vb else track.vy))
             val reason = when {
                 !s.zone.contains(b.cx, b.cy) -> AutoEvent.Kind.OUTSIDE
                 track.height < s.minHeight -> AutoEvent.Kind.SMALL
@@ -345,7 +358,7 @@ class AutoEngine(settings: AutoSettings = AutoSettings(), private val log: (Auto
         // que está mais perto da linha; a pausa entre disparos não vale aqui (cada um é outra pessoa).
         waiting.removeAll { (track, at) -> now - at > WAIT_MS || now - track.lastSeen > 300 || track !in tracker.tracks || !inFrame(track.predicted(now + leadMs)) }
         if (fire == 0 && waiting.isNotEmpty() && state != AutoState.CAPTURING && blockedBy(now, 0, ignoreCooldown = true) == null) {
-            val next = waiting.minBy { (t, _) -> abs(s.line.signed(t.x, t.y)) }
+            val next = waiting.minBy { (t, _) -> abs(s.line.signed(t.x, if (s.feet) t.box.bottom else t.y)) }
             waiting.remove(next)
             fire = shoot(now, next.first, AutoEvent.Kind.LATE_FIRE)
         }

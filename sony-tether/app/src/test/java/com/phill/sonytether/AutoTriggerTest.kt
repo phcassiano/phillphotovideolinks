@@ -39,6 +39,24 @@ class AutoTriggerTest {
     }
 
     @Test
+    fun aRunnerComingStraightAtThePhoneCrossesByTheFeet() {
+        // Linha deitada atravessando a pista. O atleta vem de frente: cresce, o centro quase não desce.
+        fun run(feet: Boolean): Int {
+            val e = engine(AutoSettings(line = Line(0f, 0.72f, 1f, 0.72f), cooldownMs = 0, minHeight = 0.1f, feet = feet))
+            e.arm(0, testMode = false)
+            var shots = 0
+            for (i in 0..30) {
+                val h = 0.15f + i * 0.025f
+                val cy = 0.5f + i * 0.004f
+                shots += e.onFrame(i * 66L, listOf(Box(0.45f - h / 6, cy - h / 2, 0.45f + h / 6, cy + h / 2, 0.8f)))
+            }
+            return shots
+        }
+        assertTrue("pelos pés dispara", run(feet = true) > 0)
+        assertEquals("pelo centro, nunca chega na linha", 0, run(feet = false))
+    }
+
+    @Test
     fun longBurstsUpToTen() {
         val e = engine(AutoSettings(burst = 10, burstIntervalMs = 150, keepPerBurst = 2))
         e.arm(0, testMode = false)

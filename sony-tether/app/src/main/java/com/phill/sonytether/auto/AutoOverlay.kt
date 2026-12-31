@@ -66,7 +66,8 @@ class AutoOverlay(context: Context) : View(context) {
             label.color = box.color
             canvas.drawRect(b.left * w, b.top * h, b.right * w, b.bottom * h, box)
             canvas.drawText("#$id ${(b.confidence * 100).toInt()}%", b.left * w + 4 * density, b.top * h - 6 * density, label)
-            canvas.drawCircle(b.cx * w, b.cy * h, 4 * density, box)
+            // O ponto que cruza a linha: os pés (corrida) ou o centro do corpo (salto).
+            canvas.drawCircle(b.cx * w, (if (s.feet) b.bottom else b.cy) * h, 4 * density, box)
         }
         // Linha, alças e sentido.
         val l = s.line

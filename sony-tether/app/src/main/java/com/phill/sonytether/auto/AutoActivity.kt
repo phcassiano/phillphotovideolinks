@@ -152,6 +152,9 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         license = LicenseManager(this)
         Thread { runCatching { license.sync() } }.start()
         session = openSession()
+        // Até a 0.29 o detector de pessoas via uma pessoa só, e muita gente escolheu o de movimento
+        // (que dispara com árvore ao vento e junta grupos). O novo acha várias: volta para ele uma vez.
+        if (prefs.getInt("detectorVersion", 0) < 2) prefs.edit().putString("detector", Detector.PERSON.name).putInt("detectorVersion", 2).apply()
         detector = runCatching { Detector.valueOf(prefs.getString("detector", Detector.PERSON.name)!!) }.getOrDefault(Detector.PERSON)
         motion.sensitivity = prefs.getFloat("sensitivity", 0.5f)
         testMode = false
@@ -228,6 +231,8 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             p.getLong("cooldown", d.cooldownMs), p.getInt("burst", d.burst),
             p.getInt("burstInterval", d.burstIntervalMs), p.getInt("keepPerBurst", d.keepPerBurst),
             p.getInt("maxPerMinute", d.maxPerMinute), p.getInt("maxPerSession", d.maxPerSession),
+            // Sem escolha salva, vale a do perfil (salto usa o centro do corpo).
+            feet = p.getBoolean("feet", p.getString("profile", null)?.let { n -> runCatching { AutoProfile.valueOf(n).settings.feet }.getOrNull() } ?: d.feet),
         )
     }
 
@@ -239,7 +244,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             .putFloat("ax", s.line.ax).putFloat("ay", s.line.ay).putFloat("bx", s.line.bx).putFloat("by", s.line.by)
             .putFloat("zl", s.zone.left).putFloat("zt", s.zone.top).putFloat("zr", s.zone.right).putFloat("zb", s.zone.bottom)
             .putString("direction", s.direction.name).putFloat("minHeight", s.minHeight).putFloat("minConfidence", s.minConfidence)
-            .putLong("cooldown", s.cooldownMs).putInt("burst", s.burst).putInt("burstInterval", s.burstIntervalMs).putInt("keepPerBurst", s.keepPerBurst).putInt("maxPerMinute", s.maxPerMinute).putInt("maxPerSession", s.maxPerSession)
+            .putLong("cooldown", s.cooldownMs).putInt("burst", s.burst).putInt("burstInterval", s.burstIntervalMs).putInt("keepPerBurst", s.keepPerBurst).putInt("maxPerMinute", s.maxPerMinute).putInt("maxPerSession", s.maxPerSession).putBoolean("feet", s.feet)
             .apply()
     }
 
@@ -732,6 +737,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         if (engine.armed) {
             engine.disarm(now)
             updateState()
+            offerLineTip()
             return
         }
         if (!license.state().active) {
@@ -747,6 +753,40 @@ class AutoActivity : Activity(), AutoCamera.Listener {
         lastTouch = now
         engine.arm(now, testMode)
         updateState()
+    }
+
+    /** Ao desarmar: se outra linha pegaria bem mais gente do que passou, avisa. */
+    private fun offerLineTip() {
+        val tip = engine.advisor.suggest(engine.settings) ?: return
+        if (tip.people < 3 || tip.caught < tip.currentCaught + 2) return
+        AlertDialog.Builder(this)
+            .setTitle("Dá para pegar mais gente")
+            .setMessage(
+                "Passaram ${tip.people} pessoas. Com a linha onde está, ${tip.currentCaught} seriam fotografadas inteiras e grandes. " +
+                    "Com a linha que o Revela sugere, ${tip.caught}. Quer usar a sugerida? Dá para ajustar depois em Linha.",
+            )
+            .setPositiveButton("Usar a sugerida") { _, _ -> applyLineTip(tip) }
+            .setNegativeButton("Deixar como está", null)
+            .show()
+    }
+
+    private fun applyLineTip(tip: LineAdvisor.Suggestion) {
+        saveSettings(engine.settings.copy(line = tip.line))
+        Toast.makeText(this, "Linha nova: pega ${tip.caught} de ${tip.people} pessoas que passaram.", Toast.LENGTH_LONG).show()
+    }
+
+    /** O botão SUGERIR da edição da linha. */
+    private fun suggestLine() {
+        val tip = engine.advisor.suggest(engine.settings)
+        if (tip == null || tip.people < 2) {
+            Toast.makeText(this, "Arme no modo teste e deixe passar alguns atletas: o Revela aprende por onde eles vêm e sugere a linha.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (tip.caught <= tip.currentCaught) {
+            Toast.makeText(this, "A linha atual já é a melhor para as ${tip.people} pessoas que passaram (${tip.currentCaught} pegas).", Toast.LENGTH_LONG).show()
+            return
+        }
+        applyLineTip(tip)
     }
 
     private fun setEditing(on: Boolean) {
@@ -904,7 +944,11 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             setPadding(dp(16), dp(10), dp(10), dp(10))
             background = ui.rounded(0xEE242424.toInt(), 16, Palette.GOLD_DEEP)
             visibility = View.GONE
-            addView(ui.text("Arraste A e B para mover a linha (ou a linha inteira). Os cantos tracejados mudam a zona.", 13f, Palette.TEXT), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(ui.text("Arraste A e B para mover a linha. SUGERIR põe a linha onde passou mais gente (no teste).", 13f, Palette.TEXT), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(ui.text("SUGERIR", 14f, Palette.TEXT, bold = true).apply {
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener { suggestLine() }
+            })
             addView(ui.text("PRONTO", 14f, Palette.GOLD, bold = true).apply {
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 setOnClickListener { setEditing(false) }
@@ -1092,7 +1136,7 @@ class AutoActivity : Activity(), AutoCamera.Listener {
                 camera?.controls?.needsNv21 = detector == Detector.PERSON
                 motion.reset()
             }
-            note("Pessoa: acha a pessoa mais visível (uma por vez), sem internet. Movimento: vê vários atletas; use com o celular bem firme.")
+            note("Pessoas (recomendado): acha cada atleta, mesmo em grupo, e ignora árvore, sombra e carro. Movimento: só para celular que não aguenta o de pessoas; dispara com folha ao vento e junta quem passa junto numa caixa só.")
             slider(100, (prefs.getFloat("sensitivity", 0.5f) * 100).toInt(), { "Sensibilidade do movimento: $it%" }) {
                 motion.sensitivity = it / 100f
                 prefs.edit().putFloat("sensitivity", it / 100f).apply()
@@ -1100,6 +1144,9 @@ class AutoActivity : Activity(), AutoCamera.Listener {
             heading("Quem conta")
             slider(90, (s.minHeight * 100).toInt(), { "Tamanho mínimo da pessoa: $it% da altura" }) { s = s.copy(minHeight = it / 100f) }
             slider(100, (s.minConfidence * 100).toInt(), { "Confiança mínima: $it%" }) { s = s.copy(minConfidence = it / 100f) }
+            heading("O que cruza a linha")
+            choice(listOf("Os pés (corrida, chegada)", "O centro do corpo (salto: crossfit, beach tennis)"), if (s.feet) 0 else 1) { s = s.copy(feet = it == 0) }
+            note("Pés: quem vem de frente para o celular cresce na imagem e o centro do corpo quase não anda; os pés andam. Use a linha deitada atravessando a pista.")
             heading("Sentido")
             choice(Direction.values().map { it.label }, s.direction.ordinal) { s = s.copy(direction = Direction.values()[it]) }
             note("A seta dourada na linha mostra o sentido que dispara.")

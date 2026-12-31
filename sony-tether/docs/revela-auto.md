@@ -78,6 +78,22 @@ desarmado. Ele também desarma se o fotógrafo sair da tela.
 Cada decisão vai para o log `files/auto/<sessão>.csv` (hora, evento, pessoa, detalhe). Isso inclui
 os cruzamentos ignorados e o motivo de cada um.
 
+## Onde pôr a linha (`auto/LineAdvisor.kt`)
+
+Na gravação de uma corrida de rua (31/12/2026), a estrada fazia curva e os atletas vinham e iam ao longo dela,
+olhando para o celular. Com a linha em pé no meio da imagem, quem vinha cruzava ainda pequeno, longe (e era
+descartado pelo tamanho mínimo), e saía grande pela esquerda sem cruzar nada. Em 15 pessoas, 5 disparos.
+
+- **O que cruza a linha** (Disparo › O que cruza a linha): os pés (padrão; corrida, chegada) ou o centro do corpo
+  (salto; crossfit e beach tennis já vêm assim). Quem vem de frente cresce na imagem e o centro quase não anda;
+  os pés descem.
+- **Perfil "Corrida de frente"**: linha deitada atravessando a pista em 72% da altura, pelos pés, rajada de 5 a
+  120 ms enviando as 2 mais nítidas.
+- **SUGERIR** (na edição da linha) e o aviso ao desarmar: com o Auto armado (teste ou não), guarda o caminho de cada
+  pessoa. Testa 12 ângulos × 81 pontos e fica com a linha que mais gente cruza já grande (tamanho mínimo) e inteira
+  na imagem. Na gravação: 8 disparos em vez de 5 (`AutoReplayTest.suggestedLineCatchesMoreRunners`).
+- O detector "Movimento" volta para "Pessoas" uma vez (quem escolheu na época do detector de uma pessoa só).
+
 ## Detecção (offline)
 
 - **Pessoas:** detector de objetos do Google (MediaPipe, modelo EfficientDet-Lite treinado no
