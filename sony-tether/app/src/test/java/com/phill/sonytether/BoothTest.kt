@@ -293,6 +293,59 @@ class BoothTest {
     }
 
     @Test
+    fun onlineUploadSendsPreviewThenFinal() {
+        // Servidor HTTP mínimo (uma conexão por vez) que imita o /api/upload do site.
+        var got: ByteArray? = null
+        val headers = HashMap<String, String>()
+        var query = ""
+        val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                sock.use { so ->
+                    val inp = java.io.BufferedInputStream(so.getInputStream())
+                    fun line(): String {
+                        val sb = StringBuilder()
+                        while (true) {
+                            val c = inp.read()
+                            if (c < 0 || c == '\n'.code) break
+                            if (c != '\r'.code) sb.append(c.toChar())
+                        }
+                        return sb.toString()
+                    }
+                    query = line().split(" ")[1].substringAfter("?")
+                    headers.clear()
+                    while (true) {
+                        val h = line()
+                        if (h.isEmpty()) break
+                        headers[h.substringBefore(":").lowercase()] = h.substringAfter(":").trim()
+                    }
+                    val n = headers["content-length"]!!.toInt()
+                    got = ByteArray(n).also { buf -> var o = 0; while (o < n) o += inp.read(buf, o, n - o) }
+                    val ok = headers["x-cabine-chave"] == "CAB-TEST"
+                    val body = if (ok) "{\"id\":\"abc\",\"url\":\"https://cabinedophill.phillcassiano.com/f/abcdefghijkl\"}" else "{\"erro\":\"x\"}"
+                    so.getOutputStream().write("HTTP/1.1 ${if (ok) "200 OK" else "401 X"}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
+                }
+            }
+        }.start()
+        try {
+            val base = "http://127.0.0.1:${server.localPort}"
+            val prev = byteArrayOf(-1, -40, 1, 2)
+            val fin = byteArrayOf(-1, -40, 9, 9, 9)
+            val link = com.phill.sonytether.booth.BoothOnline.upload(base, "CAB-TEST", prev, fin, false, "Casamento R&M", "@phill", "Phill")
+            assertEquals("https://cabinedophill.phillcassiano.com/f/abcdefghijkl", link)
+            assertTrue(got!!.contentEquals(prev + fin))
+            assertEquals("4", headers["x-previa-tamanho"])
+            assertEquals("image/jpeg", headers["x-tipo"])
+            assertTrue(query.contains("evento=Casamento+R%26M") && query.contains("instagram=phill&"))
+            assertEquals(null, com.phill.sonytether.booth.BoothOnline.upload(base, "ERRADA", prev, fin, true, "", "", ""))
+            assertEquals(null, com.phill.sonytether.booth.BoothOnline.upload("http://127.0.0.1:1", "CAB-TEST", prev, fin, false, "", "", "", timeoutMs = 500))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun layoutIsSaved() {
         val s = BoothSettings(RuntimeEnvironment.getApplication())
         assertEquals(BoothLayout.STRIP, s.layout)

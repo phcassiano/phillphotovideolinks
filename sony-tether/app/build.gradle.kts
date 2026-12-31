@@ -13,8 +13,8 @@ android {
         applicationId = "com.phill.sonytether"
         minSdk = 29
         targetSdk = 34
-        versionCode = 72
-        versionName = "0.38.0-beta"
+        versionCode = 73
+        versionName = "0.39.0-beta"
     }
 
     // Um APK por processador: cada um leva só as bibliotecas nativas do ML Kit (rostos e pose)

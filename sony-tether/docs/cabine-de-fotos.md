@@ -76,3 +76,16 @@ Nos ajustes da Cabine (segurar a engrenagem), seção **Moldura e logo do evento
 - **Salvar os modelos de moldura na galeria** grava em Imagens › Revela › Modelos de moldura um PNG de cada formato no tamanho final (tirinha 900×2700, 10×15 1200×1800, GIF 480×576), com as áreas das fotos marcadas. Use como guia no Canva ou Photoshop e exporte em PNG com as fotos transparentes.
 
 O logo e as molduras valem para a prévia, a impressão, o QR, o story e o GIF.
+
+## Cabine online (cadastro para baixar)
+
+Ajustes da Cabine › **Cabine online**: ligue "Entregar pelo site, com cadastro" e digite a chave da cabine
+(a mesma de `CABINE_CHAVE` no projeto "cabinedophill" do Vercel). Ao terminar cada sessão, a peça
+(tirinha, 10×15 ou GIF) sobe para https://cabinedophill.phillcassiano.com e o QR leva o convidado a
+`/f/<id>`: ele vê a prévia e, para baixar em alta, toca em "Seguir @<seu Instagram>" (de Ajustes ›
+Sua marca) e deixa nome e WhatsApp com aceite. Os cadastros ficam em `/admin` (planilha CSV e
+botão de WhatsApp). As fotos somem do site em 30 dias. O Instagram não permite conferir se a pessoa
+seguiu: o cadastro marca só que ela tocou no botão.
+
+Sem internet no tablet (ou chave errada), o QR volta para a rede local, como antes. O story continua
+pela rede local. Código do site: `cabine-site/`.

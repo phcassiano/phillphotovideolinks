@@ -178,6 +178,19 @@ class BoothSettings(context: Context) {
         prefs.edit().apply { if (text.isBlank() || text.trim() == theme.text) remove("text.${theme.id}") else putString("text.${theme.id}", text.trim()) }.apply()
     }
 
+    /** Cabine online: a peça sobe para o site e o QR leva à página com cadastro (lead). */
+    var onlineOn: Boolean
+        get() = prefs.getBoolean("onlineOn", false)
+        set(v) = prefs.edit().putBoolean("onlineOn", v).apply()
+
+    var onlineKey: String
+        get() = prefs.getString("onlineKey", "") ?: ""
+        set(v) = prefs.edit().putString("onlineKey", v.trim().uppercase()).apply()
+
+    var onlineUrl: String
+        get() = prefs.getString("onlineUrl", null)?.takeIf { it.isNotBlank() } ?: BoothOnline.DEFAULT_URL
+        set(v) = prefs.edit().putString("onlineUrl", v.trim().trimEnd('/')).apply()
+
     var logoPlace: LogoPlace
         get() = runCatching { LogoPlace.valueOf(prefs.getString("logoPlace", LogoPlace.ABOVE.name)!!) }.getOrDefault(LogoPlace.ABOVE)
         set(v) = prefs.edit().putString("logoPlace", v.name).apply()
@@ -354,5 +367,48 @@ class BoothArt(private val dir: java.io.File) {
         var sample = 1
         while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxPx) sample *= 2
         return android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+}
+
+
+/**
+ * Envio da peça pronta para o site da Cabine online (cabinedophill.phillcassiano.com): o corpo é a
+ * prévia (JPEG pequeno) seguida do arquivo final (JPEG ou GIF). Devolve o link da página da foto,
+ * que vai no QR, ou null (sem internet, chave errada…) para a cabine usar o QR local.
+ */
+object BoothOnline {
+    const val DEFAULT_URL = "https://cabinedophill.phillcassiano.com"
+
+    fun upload(base: String, key: String, preview: ByteArray, final: ByteArray, gif: Boolean, event: String, instagram: String, studio: String, timeoutMs: Int = 25000): String? = runCatching {
+        fun q(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+        val url = java.net.URL("${base.trimEnd('/')}/api/upload?evento=${q(event)}&instagram=${q(instagram.removePrefix("@"))}&estudio=${q(studio)}")
+        val c = url.openConnection() as java.net.HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.connectTimeout = timeoutMs
+            c.readTimeout = timeoutMs
+            c.setFixedLengthStreamingMode(preview.size + final.size)
+            c.setRequestProperty("Content-Type", "application/octet-stream")
+            c.setRequestProperty("X-Cabine-Chave", key)
+            c.setRequestProperty("X-Previa-Tamanho", preview.size.toString())
+            c.setRequestProperty("X-Tipo", if (gif) "image/gif" else "image/jpeg")
+            c.outputStream.use {
+                it.write(preview)
+                it.write(final)
+            }
+            if (c.responseCode != 200) return null
+            val body = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            Regex("\"url\"\\s*:\\s*\"(https?://[^\"]+)\"").find(body)?.groupValues?.get(1)
+        } finally {
+            c.disconnect()
+        }
+    }.getOrNull()
+
+    /** Prévia: no máximo [max] px no lado maior, JPEG leve. */
+    fun preview(b: android.graphics.Bitmap, max: Int = 900): ByteArray {
+        val k = minOf(1f, max.toFloat() / maxOf(b.width, b.height))
+        val s = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) else b
+        return java.io.ByteArrayOutputStream().also { s.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
     }
 }

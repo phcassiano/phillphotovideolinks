@@ -471,6 +471,10 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         front = settings.frontCamera
         timer = settings.countdown
         history.clear()
+        onlineLink = null
+        onlinePending = false
+        onlineWaiter = null
+        gifBytes = null
         burstFrames.clear()
         gifShown = emptyList()
         guide.aspect = layout.aspect
@@ -1382,7 +1386,9 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 val folder = gallery?.folder
                 uri = if (bytes != null && folder != null) PhotoStore.saveBytes(this, "$folder/Gif", "cabine_${group}_${l.noun.lowercase()}.gif", bytes, "image/gif") else null
                 if (uri == null) DiagLog.add("cabine de fotos: GIF não saiu (${frames.size} quadros)")
+                gifBytes = bytes
             }
+            if (full != null && settings.onlineOn && settings.onlineKey.isNotBlank()) sendOnline(full, if (l.isGif) gifBytes else null)
             main.post {
                 if (screen != Screen.DELIVER) return@post
                 strip = full
@@ -1397,6 +1403,40 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     }
 
     private var returnBar: View? = null
+
+    // --- Cabine online ----------------------------------------------------------------------
+
+    private var gifBytes: ByteArray? = null
+
+    /** Link da página da foto no site, quando a peça desta sessão já subiu. */
+    private var onlineLink: String? = null
+    private var onlinePending = false
+
+    /** QR pedido enquanto a peça ainda sobe: abre assim que terminar. */
+    private var onlineWaiter: (() -> Unit)? = null
+
+    /** Sobe a peça para o site em segundo plano (chamado no worker, depois de salvar). */
+    private fun sendOnline(full: Bitmap, gif: ByteArray?) {
+        val sessionGroup = group
+        main.post {
+            onlineLink = null
+            onlinePending = true
+        }
+        val b = BrandSettings(this)
+        Thread {
+            val final = gif ?: java.io.ByteArrayOutputStream().also { full.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+            val link = BoothOnline.upload(settings.onlineUrl, settings.onlineKey, BoothOnline.preview(full), final, gif != null, event, b.instagram, b.studio)
+            if (link == null) DiagLog.add("cabine online: envio falhou (sem internet ou chave errada)")
+            main.post {
+                if (group != sessionGroup) return@post
+                onlinePending = false
+                onlineLink = link
+                val waiting = onlineWaiter
+                onlineWaiter = null
+                waiting?.invoke()
+            }
+        }.start()
+    }
 
     /** Quadros do GIF já montados, para animar na tela de entrega. */
     private var gifShown: List<Bitmap> = emptyList()
@@ -1582,6 +1622,14 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     private fun showQr(uri: Uri?, shown: Bitmap?, story: Boolean = false) {
         uri ?: return Toast.makeText(this, "A tirinha ainda não foi salva.", Toast.LENGTH_SHORT).show()
         if (!Payment.canDeliver(settings.payMode, unlocked)) return
+        val online = !story && settings.onlineOn && settings.onlineKey.isNotBlank()
+        if (online && onlinePending) {
+            Toast.makeText(this, "Enviando para o site… o QR aparece em seguida.", Toast.LENGTH_SHORT).show()
+            onlineWaiter = { if (screen == Screen.DELIVER) showQr(uri, shown, story) }
+            return
+        }
+        onlineLink?.takeIf { online }?.let { return showQrScreen(it, shown, story, online = true) }
+        if (online) Toast.makeText(this, "Sem internet agora: o QR vai pela rede local.", Toast.LENGTH_LONG).show()
         links.start()
         val id = published.getOrPut(uri) {
             val name = when {
@@ -1593,9 +1641,14 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         }
         val url = links.linkUrl(id)
             ?: return Toast.makeText(this, "O aparelho não está em nenhuma rede. Ligue o Wi-Fi ou o roteador (ponto de acesso).", Toast.LENGTH_LONG).show()
+        showQrScreen(url, shown, story, online = false)
+    }
+
+    private fun showQrScreen(url: String, shown: Bitmap?, story: Boolean, online: Boolean) {
         val photo = shown ?: strip ?: return
         val cab = getSharedPreferences("cabine", Context.MODE_PRIVATE)
-        val wifi = cab.getString("wifiName", "") ?: ""
+        // Pelo site o convidado usa a internet do celular: nada de Wi-Fi da cabine.
+        val wifi = if (online) "" else cab.getString("wifiName", "") ?: ""
         val b = brand()
         val qr = PhotoQrScreen.build(
             this,
@@ -1756,6 +1809,10 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         heading("Tela")
         val returnField = field(settings.returnSeconds.toString(), "Segundos para voltar ao início depois de entregar", number = true)
         val kioskT = toggle("Modo quiosque (o convidado não sai do app)", settings.kiosk)
+        heading("Cabine online (cadastro para baixar)")
+        val onlineT = toggle("Entregar pelo site, com cadastro", settings.onlineOn)
+        note("A peça sobe para ${settings.onlineUrl.removePrefix("https://")} e o QR leva o convidado à página da foto: para baixar em alta ele segue o seu Instagram (Ajustes › Sua marca) e deixa nome e WhatsApp. Os cadastros ficam em ${settings.onlineUrl.removePrefix("https://")}/admin. Precisa de internet no tablet; sem ela, o QR volta a ser pela rede local.")
+        val onlineKeyField = field(settings.onlineKey, "Chave da cabine (CAB-XXXX-XXXX-XXXX)")
         note("O logo da tirinha e do story é o mesmo da marca d'água do modo fotógrafo; o nome do estúdio e o Instagram vêm de Ajustes › Sua marca.")
         heading("Hoje")
         note("${settings.sessions} sessões feitas, ${settings.paidSessions} pagas. As tirinhas ficam na galeria do Revela, na sessão \"Cabine de Fotos · ${event}\".")
@@ -1801,6 +1858,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 settings.copies = copiesPick + 1
                 returnField.text.toString().toIntOrNull()?.let { settings.returnSeconds = it }
                 settings.kiosk = kioskT.isChecked
+                settings.onlineOn = onlineT.isChecked
+                settings.onlineKey = onlineKeyField.text.toString()
                 if (!settings.kiosk) runCatching { stopLockTask() }
                 if (settings.payMode == PayMode.PAID && !SalesSettings(this).hasPix) {
                     Toast.makeText(this, "Sem chave Pix nos Ajustes do Revela: o convidado paga direto a você.", Toast.LENGTH_LONG).show()
