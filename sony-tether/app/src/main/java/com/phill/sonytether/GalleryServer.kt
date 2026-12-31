@@ -143,7 +143,9 @@ class GalleryServer(private val source: Source) {
         if (rest.endsWith(".jpg")) {
             val data = item.load() ?: return send(out, 404, "text/plain; charset=utf-8", "Foto indisponível".toByteArray(), head)
             val disposition = if (download) "attachment" else "inline"
-            return send(out, 200, "image/jpeg", data, head, "Content-Disposition: $disposition; filename=\"${item.fileName}\"\r\n")
+            // Um GIF (boomerang da Cabine) vai como GIF, para animar no celular e salvar animado.
+            val mime = if (item.fileName.endsWith(".gif", ignoreCase = true)) "image/gif" else "image/jpeg"
+            return send(out, 200, mime, data, head, "Content-Disposition: $disposition; filename=\"${item.fileName}\"\r\n")
         }
         send(out, 200, "text/html; charset=utf-8", linkPage(rest, item).toByteArray(), head)
     }

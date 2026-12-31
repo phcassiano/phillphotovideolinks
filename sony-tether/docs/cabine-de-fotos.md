@@ -49,3 +49,17 @@ capturas `design/tirinha-*.png` (com fotos de mentira).
 ## Fora desta versão
 
 Filtros de rosto e realidade aumentada, publicação automática em redes, busca por rosto, iOS.
+
+## Formatos
+
+O convidado escolhe na tela inicial (o fotógrafo pode travar um formato nos ajustes):
+
+- **Tirinha**: 3 ou 4 fotos deitadas numa faixa 1:3 (impressa sozinha 5×15 ou duas no 10×15).
+- **Foto 10×15**: 4 fotos em grade ou 1 foto grande, em pé, 1200×1800 (300 dpi).
+- **GIF**:
+  - **Boomerang**: depois da contagem a câmera grava ~1,6 s (12 quadros por segundo) e o GIF vai e volta sem parar.
+  - **4 fotos animadas**: as fotos da sessão se alternando.
+
+  O GIF sai com a moldura, o texto e os efeitos escolhidos, é salvo em `<pasta do evento>/Gif` e chega ao convidado pelo QR Code (Wi-Fi local, nada vai para a internet). GIF não imprime.
+
+As fotos seguem sozinhas: conta, fotografa, mostra ~2 s (dá para refazer só aquela) e já conta a próxima. O timer (3, 5 ou 10 s) é escolhido na preparação.

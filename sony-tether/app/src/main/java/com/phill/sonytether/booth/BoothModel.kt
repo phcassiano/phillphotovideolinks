@@ -87,15 +87,28 @@ enum class StripPrint(val label: String) {
  * em pé, com 4 fotos em grade ou 1 foto grande. [aspect] é largura/altura de cada foto;
  * [pageRatio] é altura/largura do papel.
  */
-enum class BoothLayout(val label: String, val shots: Int, val aspect: Float, val pageRatio: Float, val noun: String) {
+enum class BoothLayout(val label: String, val shots: Int, val aspect: Float, val pageRatio: Float, val noun: String, val male: Boolean = false) {
     STRIP("Tirinha (4 fotos)", 4, 4f / 3f, 3f, "tirinha"),
     STRIP3("Tirinha (3 fotos)", 3, 4f / 3f, 3f, "tirinha"),
     GRID("10×15 com 4 fotos", 4, 3f / 4f, 1.5f, "foto"),
     SINGLE("10×15 com 1 foto", 1, 3f / 4f, 1.5f, "foto"),
+
+    /** Rajada curta que vai e volta sem parar. */
+    BOOMERANG("Boomerang", 1, 1f, 1.2f, "boomerang", male = true),
+
+    /** As fotos se alternando, em GIF. */
+    GIF("GIF com 4 fotos", 4, 1f, 1.2f, "GIF", male = true),
     ;
 
     val isPostcard get() = this == GRID || this == SINGLE
-    val isStrip get() = !isPostcard
+    val isGif get() = this == BOOMERANG || this == GIF
+    val isStrip get() = this == STRIP || this == STRIP3
+
+    /** "a" / "o", "a sua" / "o seu", "pronta" / "pronto", "da" / "do": para os textos da tela. */
+    val art get() = if (male) "o" else "a"
+    val mine get() = if (male) "o seu" else "a sua"
+    val ready get() = if (male) "pronto" else "pronta"
+    val of get() = if (male) "do" else "da"
 }
 
 /** O que o convidado escolheu na personalização. */

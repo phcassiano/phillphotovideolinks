@@ -470,6 +470,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         front = settings.frontCamera
         timer = settings.countdown
         history.clear()
+        burstFrames.clear()
+        gifShown = emptyList()
         guide.aspect = layout.aspect
         style = StripStyle(text = BoothTheme.fill(settings.text(theme), event, today))
         val brand = BrandSettings(this)
@@ -479,11 +481,11 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         // Tirinha de exemplo, levemente inclinada: mostra o que o convidado vai levar antes de entrar.
         val sample = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            rotation = if (layout.isPostcard) -3f else -4f
+            rotation = if (layout.isStrip) -4f else -3f
             elevation = dp(16).toFloat()
         }
         fun refreshSample() = sample.setImageBitmap(
-            BoothStrip.render(samplePhotos(theme), StripStyle(paper = Paper.THEME), theme, BoothTheme.fill(settings.text(theme), event, today), year, brand(), if (layout.isPostcard) 500 else 300, layout, today),
+            BoothStrip.render(samplePhotos(theme), StripStyle(paper = Paper.THEME), theme, BoothTheme.fill(settings.text(theme), event, today), year, brand(), if (layout.isStrip) 300 else 500, layout, today),
         )
         refreshSample()
 
@@ -503,8 +505,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
         // Como funciona, em três passos curtos: tira a dúvida antes de tocar.
         val steps = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val photosStep = if (shots == 1) "Faça a sua foto" else "Faça $shots fotos"
-        listOf(photosStep to "com contagem e pose", "Monte a ${layout.noun}" to "papel, efeito e texto", "Leve com você" to if (layout.isPostcard) "impressa 10×15 ou no celular" else "impressa ou no celular").forEachIndexed { i, (t1, t2) ->
+        val photosStep = firstStep()
+        listOf(photosStep to "com contagem e pose", "Monte ${layout.art} ${layout.noun}" to "papel, efeito e texto", "Leve com você" to leaveHint()).forEachIndexed { i, (t1, t2) ->
             steps.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -551,14 +553,21 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             fun rebuild() {
                 choices.removeAllViews()
                 label("FORMATO", 0)
-                choices.addView(chips(listOf("Tirinha", "Foto 10×15"), if (layout.isStrip) 0 else 1) { i ->
-                    layout = if (i == 0) BoothLayout.STRIP else BoothLayout.GRID
+                choices.addView(chips(listOf("Tirinha", "Foto 10×15", "GIF"), if (layout.isStrip) 0 else if (layout.isPostcard) 1 else 2) { i ->
+                    layout = when (i) {
+                        0 -> BoothLayout.STRIP
+                        1 -> BoothLayout.GRID
+                        else -> BoothLayout.BOOMERANG
+                    }
                     sessionChanged(refreshSampleFn = { refreshSample() }, steps = steps)
                     choices.post { rebuild() }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10); gravity = align })
-                label("QUANTAS FOTOS?", 20)
-                val options = if (layout.isStrip) listOf(BoothLayout.STRIP3 to "3 fotos", BoothLayout.STRIP to "4 fotos")
-                else listOf(BoothLayout.SINGLE to "1 foto grande", BoothLayout.GRID to "4 fotos")
+                label(if (layout.isGif) "QUAL GIF?" else "QUANTAS FOTOS?", 20)
+                val options = when {
+                    layout.isStrip -> listOf(BoothLayout.STRIP3 to "3 fotos", BoothLayout.STRIP to "4 fotos")
+                    layout.isGif -> listOf(BoothLayout.BOOMERANG to "Boomerang (vai e volta)", BoothLayout.GIF to "4 fotos animadas")
+                    else -> listOf(BoothLayout.SINGLE to "1 foto grande", BoothLayout.GRID to "4 fotos")
+                }
                 choices.addView(chips(options.map { it.second }, options.indexOfFirst { it.first == layout }.coerceAtLeast(0)) { i ->
                     layout = options[i].first
                     sessionChanged(refreshSampleFn = { refreshSample() }, steps = steps)
@@ -587,7 +596,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 addView(info, ui.wrap())
                 addView(sample, LinearLayout.LayoutParams(MATCH_PARENT, dp(360)).apply { topMargin = dp(28) })
             } else {
-                addView(sample, LinearLayout.LayoutParams(0, MATCH_PARENT, if (layout.isPostcard) 1f else 0.7f))
+                addView(sample, LinearLayout.LayoutParams(0, MATCH_PARENT, if (layout.isStrip) 0.7f else 1f))
                 addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.5f).apply { marginStart = dp(48); gravity = Gravity.CENTER_VERTICAL })
             }
         }
@@ -616,10 +625,23 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         guide.aspect = layout.aspect
         refreshSampleFn()
         (steps.getChildAt(0) as LinearLayout).let { box ->
-            (box.getChildAt(1) as TextView).text = if (shots == 1) "Faça a sua foto" else "Faça $shots fotos"
-            (box.getChildAt(2) as TextView).text = "com contagem e pose"
+            (box.getChildAt(1) as TextView).text = firstStep()
+            (box.getChildAt(2) as TextView).text = if (layout == BoothLayout.BOOMERANG) "1,5 s de movimento" else "com contagem e pose"
         }
-        (steps.getChildAt(1) as LinearLayout).let { (it.getChildAt(1) as TextView).text = "Monte a ${layout.noun}" }
+        (steps.getChildAt(1) as LinearLayout).let { (it.getChildAt(1) as TextView).text = "Monte ${layout.art} ${layout.noun}" }
+        (steps.getChildAt(2) as LinearLayout).let { (it.getChildAt(2) as TextView).text = leaveHint() }
+    }
+
+    private fun firstStep() = when {
+        layout == BoothLayout.BOOMERANG -> "Grave o boomerang"
+        shots == 1 -> "Faça a sua foto"
+        else -> "Faça $shots fotos"
+    }
+
+    private fun leaveHint() = when {
+        layout.isGif -> "no celular, pelo QR Code"
+        layout.isPostcard -> "impressa 10×15 ou no celular"
+        else -> "impressa ou no celular"
     }
 
     private fun enter() {
@@ -781,7 +803,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                     val opts = listOf(3, 5, 10)
                     addView(chips(opts.map { "$it s" }, opts.indexOf(timer).coerceAtLeast(0)) { timer = opts[it] })
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(14); gravity = Gravity.CENTER_HORIZONTAL })
-                addView(big(if (shots == 1) "Toque em Começar: conta e fotografa." else "Toque em Começar: conta, fotografa e já conta a próxima, sozinho, até a ${shots}ª.", 15f, Palette.TEXT2, bold = false), ui.wrap(10))
+                addView(big(if (layout == BoothLayout.BOOMERANG) "Toque em Começar: conta e grava 1,5 segundo. Mexam-se!" else if (shots == 1) "Toque em Começar: conta e fotografa." else "Toque em Começar: conta, fotografa e já conta a próxima, sozinho, até a ${shots}ª.", 15f, Palette.TEXT2, bold = false), ui.wrap(10))
             }), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
             addView(View(this@BoothActivity), LinearLayout.LayoutParams(1, 0, 1f))
             addView(glass(LinearLayout(this@BoothActivity).apply {
@@ -883,6 +905,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     }
 
     private fun pose(i: Int): String {
+        if (layout == BoothLayout.BOOMERANG) return "Mexam-se: brinde, pulo, tchau!"
         if (!settings.posesOn) return if (shots == 1) "Sorria!" else "Foto ${i + 1} de $shots"
         val list = settings.poses(theme)
         return list[i % list.size]
@@ -929,7 +952,11 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         if (shooting) onError("A câmera não entregou a foto.")
     }
 
+    /** Quadros da rajada do boomerang desta sessão. */
+    private val burstFrames = ArrayList<Bitmap>()
+
     private fun fire() {
+        if (layout == BoothLayout.BOOMERANG) return startBurst()
         if (settings.screenFlash) {
             flash.alpha = 1f
             flash.visibility = View.VISIBLE
@@ -947,6 +974,45 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             return
         }
         main.postDelayed(photoTimeout, 6000)
+    }
+
+    /** Boomerang: grava ~1,6 s de quadros (sem flash, que piscaria no meio). */
+    private fun startBurst() {
+        burstFrames.clear()
+        if (camera?.startBurst() != true) {
+            shooting = false
+            onError("A câmera não está pronta.")
+            return
+        }
+        if (settings.sound) beep()
+        poseLabel.text = "GRAVANDO"
+        poseText.text = "Mexam-se!"
+        countText.text = "●"
+        countText.setTextColor(Palette.RED)
+        countText.visibility = View.VISIBLE
+        main.postDelayed(endBurst, BURST_MS)
+    }
+
+    private val endBurst = Runnable {
+        camera?.stopBurst()
+        countText.setTextColor(Color.WHITE)
+        countText.visibility = View.INVISIBLE
+        if (screen != Screen.SHOOT) return@Runnable
+        shooting = false
+        if (burstFrames.size < 4) {
+            onError("A câmera não mandou os quadros do boomerang. Tente de novo.")
+            return@Runnable
+        }
+        val mid = burstFrames[burstFrames.size / 2]
+        photos[0] = mid
+        jpegs[0] = java.io.ByteArrayOutputStream().also { mid.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+        if (settings.sound) runCatching { sound.play(MediaActionSound.SHUTTER_CLICK) }
+        refreshThumbs()
+        offerRedo()
+    }
+
+    override fun onFrame(frame: Bitmap) {
+        main.post { if (burstFrames.size < MAX_FRAMES) burstFrames += frame }
     }
 
     override fun onPhoto(jpeg: ByteArray) {
@@ -1075,7 +1141,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             addView(toggleChip("Luz", style.light) { change(style.copy(light = it)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
         })
         val textField = EditText(this)
-        section("Texto da ${layout.noun}", LinearLayout(this).apply {
+        section("Texto ${layout.of} ${layout.noun}", LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(textField)
             // Sugestões prontas: um toque e o texto entra (dá para editar depois).
@@ -1184,8 +1250,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                     }
                 }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(ui.text("Monte a sua ${layout.noun}", 34f, Color.WHITE, bold = true), ui.wrap(14))
-            addView(ui.text("Toque nas opções: a ${layout.noun} ao lado muda na hora.", 16f, Palette.TEXT2), ui.wrap(2))
+            addView(ui.text("Monte ${layout.mine} ${layout.noun}", 34f, Color.WHITE, bold = true), ui.wrap(14))
+            addView(ui.text("Toque nas opções: ${layout.art} ${layout.noun} ao lado muda na hora.", 16f, Palette.TEXT2), ui.wrap(2))
         }
         val done = button("Pronto, quero a minha!", icon = com.phill.sonytether.R.drawable.ic_favorite) { finishStrip() }
         val side = LinearLayout(this).apply {
@@ -1230,7 +1296,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val b = brand()
         val l = layout
         worker.execute {
-            val bmp = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, if (l.isPostcard) 600 else 420, l, today) }.getOrNull()
+            val bmp = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, if (l.isStrip) 420 else 600, l, today) }.getOrNull()
             main.post {
                 rendering = false
                 if (screen == Screen.CUSTOMIZE && bmp != null) stripView.setImageBitmap(bmp)
@@ -1252,23 +1318,37 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val js = jpegs.toList()
         val b = brand()
         val l = layout
+        val raw = if (l == BoothLayout.BOOMERANG) burstFrames.toList() else ph.filterNotNull()
         showDeliver(null)
         worker.execute {
-            val full = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, if (l.isPostcard) POSTCARD_WIDTH else STRIP_WIDTH, l, today) }.getOrNull()
-            val uri = full?.let { saveSession(js, it) }
+            val full = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, if (l.isPostcard) POSTCARD_WIDTH else if (l.isGif) GIF_WIDTH else STRIP_WIDTH, l, today) }.getOrNull()
+            var uri = full?.let { saveSession(js, it) }
+            var frames: List<Bitmap> = emptyList()
+            if (l.isGif && full != null) {
+                // GIF: os quadros com moldura e efeitos, salvos na pasta Gif do evento; o QR entrega ele.
+                frames = runCatching { BoothStrip.gifFrames(raw, s, t, s.text, year, today, b, GIF_WIDTH, l) }.getOrDefault(emptyList())
+                val bytes = frames.takeIf { it.isNotEmpty() }?.let { f -> runCatching { GifEncoder.encode(f, List(f.size) { BoothStrip.gifDelay(l) }) }.getOrNull() }
+                val folder = gallery?.folder
+                uri = if (bytes != null && folder != null) PhotoStore.saveBytes(this, "$folder/Gif", "cabine_${group}_${l.noun.lowercase()}.gif", bytes, "image/gif") else null
+                if (uri == null) DiagLog.add("cabine de fotos: GIF não saiu (${frames.size} quadros)")
+            }
             main.post {
                 if (screen != Screen.DELIVER) return@post
                 strip = full
                 stripUri = uri
+                gifShown = frames
                 settings.sessions = settings.sessions + 1
                 if (paid) settings.paidSessions = settings.paidSessions + 1
                 showDeliver(full)
-                if (full != null && settings.autoPrint) print()
+                if (full != null && settings.autoPrint && !l.isGif) print()
             }
         }
     }
 
     private var returnBar: View? = null
+
+    /** Quadros do GIF já montados, para animar na tela de entrega. */
+    private var gifShown: List<Bitmap> = emptyList()
 
     private fun showDeliver(bitmap: Bitmap?) {
         if (screen != Screen.DELIVER) setScreen(Screen.DELIVER)
@@ -1277,6 +1357,15 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             scaleType = ImageView.ScaleType.FIT_CENTER
             elevation = dp(12).toFloat()
             bitmap?.let { setImageBitmap(it) }
+            // GIF: a prévia anima aqui mesmo, do jeito que vai chegar no celular.
+            if (bitmap != null && layout.isGif && gifShown.size > 1) {
+                val anim = android.graphics.drawable.AnimationDrawable().apply {
+                    gifShown.forEach { addFrame(android.graphics.drawable.BitmapDrawable(resources, it), BoothStrip.gifDelay(layout)) }
+                    isOneShot = false
+                }
+                setImageDrawable(anim)
+                anim.start()
+            }
         }
         val stage = FrameLayout(this).apply {
             background = ui.rounded(Palette.PANEL, 24)
@@ -1291,8 +1380,13 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             orientation = LinearLayout.VERTICAL
             gravity = align
             addView(stepper(2), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(ui.text(if (bitmap == null) "Montando a sua ${layout.noun}…" else "Sua ${layout.noun} está pronta!", 36f, Color.WHITE, bold = true).apply { gravity = align }, ui.wrap(16))
+            addView(ui.text(if (bitmap == null) "Montando ${layout.mine} ${layout.noun}…" else "${layout.mine.substringAfter(' ').replaceFirstChar { it.uppercase() }} ${layout.noun} está ${layout.ready}!", 36f, Color.WHITE, bold = true).apply { gravity = align }, ui.wrap(16))
             if (bitmap != null) {
+                if (layout.isGif) {
+                    addView(ui.text("Aponte a câmera do celular para o QR Code e salve ${layout.art} ${layout.noun}.", 17f, Palette.TEXT2).apply { gravity = align }, ui.wrap(4))
+                    addView(button("Levar no celular", icon = com.phill.sonytether.R.drawable.ic_qr_code_2) { showQr(stripUri, strip) }.apply { textSize = 26f }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(28) })
+                    if (stripUri == null) addView(ui.text("Não deu para salvar ${layout.art} ${layout.noun} neste aparelho.", 15f, Palette.RED), ui.wrap(8))
+                } else {
                 addView(ui.text("Escolha como levar. Pode usar mais de um.", 17f, Palette.TEXT2).apply { gravity = align }, ui.wrap(4))
                 addView(button("Imprimir", icon = com.phill.sonytether.R.drawable.ic_print) { print() }.apply { textSize = 26f }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(28) })
                 addView(LinearLayout(this@BoothActivity).apply {
@@ -1300,6 +1394,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                     addView(button("No celular", primary = false, icon = com.phill.sonytether.R.drawable.ic_qr_code_2) { showQr(stripUri, strip) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                     addView(button("Story", primary = false, icon = com.phill.sonytether.R.drawable.ic_share) { story() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
                 }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+                }
                 addView(TextView(this@BoothActivity).apply {
                     text = "Terminar"
                     textSize = 20f
@@ -1438,7 +1533,12 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         if (!Payment.canDeliver(settings.payMode, unlocked)) return
         links.start()
         val id = published.getOrPut(uri) {
-            links.publish(if (story) "cabine-story-$group.jpg" else "cabine-tirinha-$group.jpg") { PhotoStore.readBytes(this, uri) }
+            val name = when {
+                story -> "cabine-story-$group.jpg"
+                layout.isGif -> "cabine-${layout.noun.lowercase()}-$group.gif"
+                else -> "cabine-${layout.noun}-$group.jpg"
+            }
+            links.publish(name) { PhotoStore.readBytes(this, uri) }
         }
         val url = links.linkUrl(id)
             ?: return Toast.makeText(this, "O aparelho não está em nenhuma rede. Ligue o Wi-Fi ou o roteador (ponto de acesso).", Toast.LENGTH_LONG).show()
@@ -1450,7 +1550,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             this,
             PhotoQrScreen.Content(
                 photo = photo, url = url,
-                title = if (story) "Seu story está pronto" else "Sua tirinha está pronta",
+                title = if (story) "Seu story está pronto" else "${layout.mine.substringAfter(' ').replaceFirstChar { it.uppercase() }} ${layout.noun} está ${layout.ready}",
                 event = event, byline = b.byline, logo = b.logo,
                 wifiName = wifi,
                 wifiQr = wifi.takeIf { it.isNotEmpty() }?.let { GalleryServer.wifiQr(it, cab.getString("wifiPassword", "") ?: "") },
@@ -1701,6 +1801,11 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
         /** 10×15 a 300 dpi: 1200 × 1800. */
         const val POSTCARD_WIDTH = 1200
+
+        /** GIF: 480 de largura (leve para mandar pelo Wi-Fi e abrir no celular). */
+        const val GIF_WIDTH = 480
+        const val BURST_MS = 1600L
+        const val MAX_FRAMES = 30
 
         /** Sem ninguém mexer, uma sessão abandonada volta para o início. */
         private const val ABANDON_MS = 3 * 60_000L

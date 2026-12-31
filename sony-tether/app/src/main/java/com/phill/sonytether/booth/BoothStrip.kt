@@ -91,6 +91,10 @@ object BoothStrip {
                     RectF(left, top, left + pw, top + ph)
                 }
             }
+            BoothLayout.BOOMERANG, BoothLayout.GIF -> {
+                val m = w * 0.05f
+                return listOf(RectF(m, m, w - m, w - m))
+            }
             BoothLayout.SINGLE -> {
                 val m = w * 0.06f
                 val pw = w - 2 * m
@@ -122,6 +126,10 @@ object BoothStrip {
                 if (style.light) lightLeak(c, r, i)
                 if (style.grain) grain(c, r, w)
             }
+        }
+        if (layout.isGif) {
+            drawPostcardFoot(c, RectF(w * 0.06f, slots.maxOf { it.bottom } + w * 0.02f, w * 0.94f, h - w * 0.03f), style, theme, ink, text, year, date, brand, w)
+            return out
         }
         if (layout.isPostcard) {
             drawPostcardFoot(c, RectF(w * 0.06f, slots.maxOf { it.bottom } + w * 0.025f, w * 0.94f, h - w * 0.035f), style, theme, ink, text, year, date, brand, w)
@@ -179,6 +187,18 @@ object BoothStrip {
         }
         return out
     }
+
+    /**
+     * Quadros do GIF: cada quadro de [frames] com a moldura, o texto e os efeitos escolhidos.
+     * No boomerang os quadros voltam (ida e volta, sem repetir as pontas).
+     */
+    fun gifFrames(frames: List<Bitmap>, style: StripStyle, theme: BoothTheme, text: String, year: String, date: String, brand: Brand, w: Int, layout: BoothLayout): List<Bitmap> {
+        val one = frames.map { render(listOf(it), style, theme, text, year, brand, w, layout, date) }
+        return if (layout == BoothLayout.BOOMERANG && one.size > 2) one + one.subList(1, one.size - 1).reversed() else one
+    }
+
+    /** Tempo de cada quadro: rápido no boomerang, devagar nas fotos. */
+    fun gifDelay(layout: BoothLayout) = if (layout == BoothLayout.BOOMERANG) 80 else 650
 
     /** Pé do 10×15: faixa larga e baixa, então texto, carimbo e marca em linhas proporcionais. */
     private fun drawPostcardFoot(c: Canvas, foot: RectF, style: StripStyle, theme: BoothTheme, ink: Int, text: String, year: String, date: String, brand: Brand, w: Int) {
@@ -285,7 +305,7 @@ object BoothStrip {
     /** Página para a impressora: duas tirinhas lado a lado (10×15 em pé) ou a tirinha sozinha. */
     fun printPage(strip: Bitmap, mode: StripPrint, layout: BoothLayout = BoothLayout.STRIP): Bitmap {
         // O 10×15 já é a página; a escolha de tirinha (dupla ou sozinha) vale só para a tirinha.
-        if (layout.isPostcard || mode == StripPrint.STRIP) return strip
+        if (!layout.isStrip || mode == StripPrint.STRIP) return strip
         val page = Bitmap.createBitmap(strip.width * 2, strip.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(page)
         c.drawBitmap(strip, 0f, 0f, null)

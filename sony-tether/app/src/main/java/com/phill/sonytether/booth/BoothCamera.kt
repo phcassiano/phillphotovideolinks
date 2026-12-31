@@ -26,6 +26,9 @@ class BoothCamera(context: Context, private val listener: Listener) {
         fun onOpened(previewSize: Size)
         fun onPhoto(jpeg: ByteArray)
         fun onError(message: String)
+
+        /** Um quadro da rajada do boomerang (de pé, sem espelhar, como a foto). */
+        fun onFrame(frame: android.graphics.Bitmap) {}
     }
 
     private val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -34,6 +37,12 @@ class BoothCamera(context: Context, private val listener: Listener) {
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+
+    /** Quadros pequenos (640×480) para o boomerang; só recebem enquanto a rajada está ligada. */
+    private var frames: ImageReader? = null
+    private var previewSurface: Surface? = null
+    @Volatile private var burst = false
+    private var lastFrame = 0L
     private var sensorOrientation = 270
     private var front = true
 
@@ -68,6 +77,19 @@ class BoothCamera(context: Context, private val listener: Listener) {
     fun open(surface: Surface, wantFront: Boolean, displayDegrees: Int) {
         val (id, preview, photo) = pick(wantFront) ?: return listener.onError("Nenhuma câmera encontrada.")
         jpegRotation = if (front) (sensorOrientation + displayDegrees) % 360 else (sensorOrientation - displayDegrees + 360) % 360
+        previewSurface = surface
+        frames = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 3).apply {
+            setOnImageAvailableListener({ r ->
+                val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+                image.use {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    // ~12 quadros por segundo: suave no GIF sem pesar o arquivo.
+                    if (!burst || now - lastFrame < FRAME_MS) return@use
+                    lastFrame = now
+                    toBitmap(it)?.let { b -> listener.onFrame(b) }
+                }
+            }, handler)
+        }
         reader = ImageReader.newInstance(photo.width, photo.height, ImageFormat.JPEG, 2).apply {
             setOnImageAvailableListener({ r ->
                 r.acquireLatestImage()?.use { image ->
@@ -82,7 +104,7 @@ class BoothCamera(context: Context, private val listener: Listener) {
                 override fun onOpened(d: CameraDevice) {
                     device = d
                     @Suppress("DEPRECATION")
-                    d.createCaptureSession(listOf(surface, reader!!.surface), object : CameraCaptureSession.StateCallback() {
+                    d.createCaptureSession(listOf(surface, reader!!.surface, frames!!.surface), object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
                             session = s
                             runCatching {
@@ -119,6 +141,48 @@ class BoothCamera(context: Context, private val listener: Listener) {
         }
     }
 
+    private fun repeating(withFrames: Boolean): Boolean {
+        val d = device ?: return false
+        val s = session ?: return false
+        val surface = previewSurface ?: return false
+        return runCatching {
+            val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                if (withFrames) frames?.let { addTarget(it.surface) }
+                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }
+            s.setRepeatingRequest(b.build(), null, handler)
+            true
+        }.getOrElse {
+            DiagLog.add("cabine de fotos: rajada ${it.message}")
+            false
+        }
+    }
+
+    /** Liga a rajada: os quadros chegam em [Listener.onFrame] até [stopBurst]. */
+    fun startBurst(): Boolean {
+        lastFrame = 0L
+        burst = true
+        return repeating(true).also { if (!it) burst = false }
+    }
+
+    fun stopBurst() {
+        burst = false
+        repeating(false)
+    }
+
+    private fun toBitmap(image: android.media.Image): android.graphics.Bitmap? = runCatching {
+        val w = image.width
+        val h = image.height
+        val (yP, uP, vP) = image.planes.let { Triple(it[0], it[1], it[2]) }
+        fun bytes(b: java.nio.ByteBuffer) = ByteArray(b.remaining()).also { b.get(it) }
+        // A foto JPEG gira com jpegRotation; o quadro gira igual (e também não é espelhado).
+        val (px, size) = GifEncoder.yuvToArgb(w, h, bytes(yP.buffer), yP.rowStride, bytes(uP.buffer), bytes(vP.buffer), uP.rowStride, uP.pixelStride, jpegRotation)
+        android.graphics.Bitmap.createBitmap(px, size.first, size.second, android.graphics.Bitmap.Config.ARGB_8888)
+    }.getOrNull()
+
     /** Tira uma foto; ela chega em [Listener.onPhoto]. */
     fun capture(): Boolean {
         val d = device ?: return false
@@ -144,9 +208,16 @@ class BoothCamera(context: Context, private val listener: Listener) {
         runCatching { session?.close() }
         runCatching { device?.close() }
         runCatching { reader?.close() }
+        runCatching { frames?.close() }
+        burst = false
         session = null
         device = null
         reader = null
+        frames = null
+    }
+
+    companion object {
+        const val FRAME_MS = 80L
     }
 
     fun release() {

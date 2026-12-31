@@ -40,6 +40,10 @@ object PhotoStore {
     fun saveJpeg(context: Context, folder: String, name: String, bitmap: Bitmap, quality: Int = 93): Uri? =
         save(context, name, "image/jpeg", relativePath(folder)) { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }
 
+    /** Grava um arquivo pronto qualquer (ex.: GIF da Cabine de Fotos) com o tipo [mime]. */
+    fun saveBytes(context: Context, folder: String, name: String, data: ByteArray, mime: String): Uri? =
+        save(context, name, mime, relativePath(folder)) { it.write(data) }
+
     /** Grava um JPEG já pronto (bytes), sem decodificar de novo. */
     fun saveJpegBytes(context: Context, folder: String, name: String, data: ByteArray): Uri? =
         save(context, name, "image/jpeg", relativePath(folder)) { it.write(data) }
@@ -281,6 +285,7 @@ object PhotoStore {
 
     private fun mimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"
         "arw", "srf", "sr2" -> "image/x-sony-arw"
         "cr2" -> "image/x-canon-cr2"
         "cr3" -> "image/x-canon-cr3"

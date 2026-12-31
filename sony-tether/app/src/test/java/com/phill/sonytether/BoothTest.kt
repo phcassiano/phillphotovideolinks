@@ -193,6 +193,49 @@ class BoothTest {
     }
 
     @Test
+    fun gifIsValidAndBoomerangGoesBackAndForth() {
+        val theme = BoothTheme.byId("ano-novo")
+        // Quadros que "andam": o grupo desliza para o lado, como num boomerang de verdade.
+        val raw = (0 until 6).map { k ->
+            Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b ->
+                val c = Canvas(b)
+                c.drawColor(0xFF5FA8D3.toInt())
+                c.drawCircle(80f + k * 25f, 120f, 40f, android.graphics.Paint().apply { color = 0xFFF2C9A0.toInt() })
+            }
+        }
+        val frames = BoothStrip.gifFrames(raw, StripStyle(), theme, "Brinde!", "2027", "31.12.2026", brand, 240, BoothLayout.BOOMERANG)
+        assertEquals(6 + 4, frames.size) // ida (6) e volta sem as pontas (4)
+        assertEquals(240, frames[0].width)
+        assertEquals(288, frames[0].height)
+        assertTrue(frames[1].sameAs(frames[9]))
+        val gif = com.phill.sonytether.booth.GifEncoder.encode(frames, List(frames.size) { 80 })
+        assertEquals("GIF89a", String(gif, 0, 6, Charsets.US_ASCII))
+        assertEquals(0x3B, gif.last().toInt() and 0xFF)
+        assertTrue(String(gif, Charsets.ISO_8859_1).contains("NETSCAPE2.0"))
+        // 10 quadros = 10 descritores de imagem.
+        assertEquals(10, Regex("\u0021\u00F9\u0004").findAll(String(gif, Charsets.ISO_8859_1)).count())
+        System.getProperty("screenshots")?.let { File(it, "tirinha-9-boomerang.gif").writeBytes(gif) }
+        assertEquals(4, BoothStrip.gifFrames(raw.take(4), StripStyle(), theme, "", "2027", "", brand, 200, BoothLayout.GIF).size)
+    }
+
+    @Test
+    fun cameraFramesStandUpright() {
+        // Quadro 4×2: Y crescente da esquerda para a direita; girado 90° fica 2×4 de pé.
+        val w = 4
+        val h = 2
+        val y = ByteArray(w * h) { i -> (16 + (i % w) * 60).toByte() }
+        val uv = ByteArray(4) { 128.toByte() }
+        val (px, size) = com.phill.sonytether.booth.GifEncoder.yuvToArgb(w, h, y, w, uv, uv, 2, 1, 90)
+        assertEquals(2 to 4, size)
+        fun lum(c: Int) = c and 0xFF
+        // Depois de girar 90° no sentido horário, o que era a esquerda fica em cima.
+        assertTrue(lum(px[0]) < lum(px[3 * 2]))
+        val (same, s0) = com.phill.sonytether.booth.GifEncoder.yuvToArgb(w, h, y, w, uv, uv, 2, 1, 0)
+        assertEquals(4 to 2, s0)
+        assertEquals(0, lum(same[0]))
+    }
+
+    @Test
     fun layoutIsSaved() {
         val s = BoothSettings(RuntimeEnvironment.getApplication())
         assertEquals(BoothLayout.STRIP, s.layout)
