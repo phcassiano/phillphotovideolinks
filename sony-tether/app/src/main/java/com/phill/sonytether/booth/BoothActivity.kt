@@ -103,6 +103,9 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     private var theme: BoothTheme = BoothTheme.ALL.last()
     private var unlocked = false
     private var paid = false
+    /** Formato desta sessão (tirinha ou 10×15), lido dos ajustes ao voltar ao início. */
+    private var layout = BoothLayout.STRIP
+    private val shots get() = layout.shots
     private val jpegs = arrayOfNulls<ByteArray>(4)
     private val photos = arrayOfNulls<Bitmap>(4)
     private var index = 0
@@ -433,6 +436,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         stripUri = null
         storyUri = null
         theme = settings.theme
+        layout = settings.layout
+        guide.aspect = layout.aspect
         style = StripStyle(text = BoothTheme.fill(settings.text(theme), event, today))
         val brand = BrandSettings(this)
         val byline = brand.studio.ifBlank { brand.instagram.takeIf { it.isNotBlank() }?.let { "@" + it.removePrefix("@") } ?: "" }
@@ -441,11 +446,11 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         // Tirinha de exemplo, levemente inclinada: mostra o que o convidado vai levar antes de entrar.
         val sample = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            rotation = -4f
+            rotation = if (layout.isPostcard) -3f else -4f
             elevation = dp(16).toFloat()
         }
         fun refreshSample() = sample.setImageBitmap(
-            BoothStrip.render(samplePhotos(theme), StripStyle(paper = Paper.THEME), theme, BoothTheme.fill(settings.text(theme), event, today), year, brand(), 300),
+            BoothStrip.render(samplePhotos(theme), StripStyle(paper = Paper.THEME), theme, BoothTheme.fill(settings.text(theme), event, today), year, brand(), if (layout.isPostcard) 500 else 300, layout),
         )
         refreshSample()
 
@@ -465,7 +470,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
         // Como funciona, em três passos curtos: tira a dúvida antes de tocar.
         val steps = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Faça 4 fotos" to "com contagem e pose", "Monte a tirinha" to "papel, efeito e texto", "Leve com você" to "impressa ou no celular").forEachIndexed { i, (t1, t2) ->
+        val photosStep = if (shots == 1) "Faça a sua foto" else "Faça $shots fotos"
+        listOf(photosStep to "com contagem e pose", "Monte a ${layout.noun}" to "papel, efeito e texto", "Leve com você" to if (layout.isPostcard) "impressa 10×15 ou no celular" else "impressa ou no celular").forEachIndexed { i, (t1, t2) ->
             steps.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -524,7 +530,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 addView(info, ui.wrap())
                 addView(sample, LinearLayout.LayoutParams(MATCH_PARENT, dp(360)).apply { topMargin = dp(28) })
             } else {
-                addView(sample, LinearLayout.LayoutParams(0, MATCH_PARENT, 0.7f))
+                addView(sample, LinearLayout.LayoutParams(0, MATCH_PARENT, if (layout.isPostcard) 1f else 0.7f))
                 addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.5f).apply { marginStart = dp(48); gravity = Gravity.CENTER_VERTICAL })
             }
         }
@@ -765,7 +771,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     /** As 4 casas da tirinha: a foto pronta, a próxima (contorno dourado) e o número das que faltam. */
     private fun refreshThumbs() {
         thumbs.removeAllViews()
-        for (i in 0 until 4) {
+        val tall = layout.aspect < 1f
+        for (i in 0 until shots) {
             thumbs.addView(FrameLayout(this).apply {
                 val current = i == index && photos[i] == null
                 background = ui.rounded(0x33FFFFFF, 10, if (current) Palette.GOLD else 0x55FFFFFF, if (current) 3 else 1)
@@ -777,12 +784,12 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                         clipToOutline = true
                     }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 } ?: addView(big("${i + 1}", 26f, if (current) Palette.GOLD else 0x99FFFFFF.toInt()), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            }, LinearLayout.LayoutParams(dp(112), dp(84)).apply { if (i > 0) marginStart = dp(10) })
+            }, LinearLayout.LayoutParams(dp(if (tall) 72 else 112), dp(if (tall) 96 else 84)).apply { if (i > 0) marginStart = dp(10) })
         }
     }
 
     private fun pose(i: Int): String {
-        if (!settings.posesOn) return "Foto ${i + 1} de 4"
+        if (!settings.posesOn) return if (shots == 1) "Sorria!" else "Foto ${i + 1} de $shots"
         val list = settings.poses(theme)
         return list[i % list.size]
     }
@@ -792,7 +799,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         if (screen != Screen.SHOOT || shooting) return
         shooting = true
         afterShot.visibility = View.GONE
-        poseLabel.text = "FOTO ${index + 1} DE 4"
+        poseLabel.text = if (shots == 1) "SUA FOTO" else "FOTO ${index + 1} DE $shots"
         poseText.text = pose(index)
         refreshThumbs()
         var n = settings.countdown
@@ -865,7 +872,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
     /** Depois de cada foto: dá para refazer só ela; senão segue sozinho. */
     private fun offerRedo() {
-        val last = index == 3
+        val last = index == shots - 1
         afterShot.removeAllViews()
         afterShot.addView(button("Refazer esta", primary = false, icon = com.phill.sonytether.R.drawable.ic_screen_rotation) {
             main.removeCallbacks(advance)
@@ -873,12 +880,16 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             jpegs[index] = null
             shootNext()
         })
-        afterShot.addView(button(if (last) "Montar a tirinha" else "Próxima") {
+        afterShot.addView(button(if (last) "Montar a ${layout.noun}" else "Próxima") {
             main.removeCallbacks(advance)
             advance.run()
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         afterShot.visibility = View.VISIBLE
-        poseLabel.text = if (last) "AS 4 FOTOS ESTÃO PRONTAS" else "FOTO ${index + 1} DE 4 PRONTA"
+        poseLabel.text = when {
+            last && shots == 1 -> "FOTO PRONTA"
+            last -> "AS $shots FOTOS ESTÃO PRONTAS"
+            else -> "FOTO ${index + 1} DE $shots PRONTA"
+        }
         poseText.text = if (last) "Ficou ótimo!" else "Próxima: ${pose(index + 1)}"
         main.removeCallbacks(advance)
         main.postDelayed(advance, if (last) 6000 else 3500)
@@ -886,7 +897,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
     private val advance = Runnable {
         if (screen != Screen.SHOOT || shooting) return@Runnable
-        if (index < 3) {
+        if (index < shots - 1) {
             index++
             shootNext()
         } else showCustomize()
@@ -939,7 +950,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 }
             }
         }) { style = style.copy(effect = Effect.values()[it]); preview() })
-        section("Texto da tirinha", EditText(this).apply {
+        section("Texto da ${layout.noun}", EditText(this).apply {
             setText(style.text)
             textSize = 22f
             setTextColor(Color.WHITE)
@@ -983,8 +994,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(stepper(1), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(ui.text("Monte a sua tirinha", 34f, Color.WHITE, bold = true), ui.wrap(14))
-            addView(ui.text("Toque nas opções: a tirinha ao lado muda na hora.", 16f, Palette.TEXT2), ui.wrap(2))
+            addView(ui.text("Monte a sua ${layout.noun}", 34f, Color.WHITE, bold = true), ui.wrap(14))
+            addView(ui.text("Toque nas opções: a ${layout.noun} ao lado muda na hora.", 16f, Palette.TEXT2), ui.wrap(2))
         }
         val done = button("Pronto, quero a minha!", icon = com.phill.sonytether.R.drawable.ic_favorite) { finishStrip() }
         val side = LinearLayout(this).apply {
@@ -1027,8 +1038,9 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val t = theme
         val ph = photos.toList()
         val b = brand()
+        val l = layout
         worker.execute {
-            val bmp = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, 420) }.getOrNull()
+            val bmp = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, if (l.isPostcard) 600 else 420, l) }.getOrNull()
             main.post {
                 rendering = false
                 if (screen == Screen.CUSTOMIZE && bmp != null) stripView.setImageBitmap(bmp)
@@ -1049,9 +1061,10 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val ph = photos.toList()
         val js = jpegs.toList()
         val b = brand()
+        val l = layout
         showDeliver(null)
         worker.execute {
-            val full = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, STRIP_WIDTH) }.getOrNull()
+            val full = runCatching { BoothStrip.render(ph, s, t, s.text, year, b, if (l.isPostcard) POSTCARD_WIDTH else STRIP_WIDTH, l) }.getOrNull()
             val uri = full?.let { saveSession(js, it) }
             main.post {
                 if (screen != Screen.DELIVER) return@post
@@ -1088,7 +1101,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
             orientation = LinearLayout.VERTICAL
             gravity = align
             addView(stepper(2), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(ui.text(if (bitmap == null) "Montando a sua tirinha…" else "Sua tirinha está pronta!", 36f, Color.WHITE, bold = true).apply { gravity = align }, ui.wrap(16))
+            addView(ui.text(if (bitmap == null) "Montando a sua ${layout.noun}…" else "Sua ${layout.noun} está pronta!", 36f, Color.WHITE, bold = true).apply { gravity = align }, ui.wrap(16))
             if (bitmap != null) {
                 addView(ui.text("Escolha como levar. Pode usar mais de um.", 17f, Palette.TEXT2).apply { gravity = align }, ui.wrap(4))
                 addView(button("Imprimir", icon = com.phill.sonytether.R.drawable.ic_print) { print() }.apply { textSize = 26f }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(28) })
@@ -1190,18 +1203,19 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         val full = strip ?: return
         if (!Payment.canDeliver(settings.payMode, unlocked)) return
         val mode = settings.stripPrint
+        val l = layout
         val copies = settings.copies
         val folder = gallery?.folder
         Toast.makeText(this, "Preparando a impressão…", Toast.LENGTH_SHORT).show()
         worker.execute {
-            val page = BoothStrip.printPage(full, mode)
+            val page = BoothStrip.printPage(full, mode, l)
             val uri = folder?.let { PhotoStore.saveJpeg(this, "$it/Impressao", "cabine_${group}_impressao.jpg", page, 95) }
             main.post {
                 if (uri == null) {
                     Toast.makeText(this, "Não deu para preparar a impressão. Use o QR Code.", Toast.LENGTH_LONG).show()
                     return@post
                 }
-                val media = if (mode == StripPrint.STRIP) STRIP_MEDIA else PhotoPrinting.SELPHY_POSTCARD
+                val media = if (!l.isPostcard && mode == StripPrint.STRIP) STRIP_MEDIA else PhotoPrinting.SELPHY_POSTCARD
                 runCatching { PhotoPrinting.print(this, "Cabine de Fotos", List(copies) { uri }, media) }
                     .onFailure {
                         DiagLog.add("cabine de fotos: impressão ${it.message}")
@@ -1359,6 +1373,10 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         note("Sem senha, qualquer um abre estes ajustes segurando o nome do evento, e o pagamento é confirmado segurando o botão.")
         heading("Impressão")
         val autoPrintT = toggle("Imprimir sozinho ao terminar", settings.autoPrint)
+        note("Formato")
+        var layoutPick = settings.layout.ordinal
+        col.addView(chips(BoothLayout.values().map { it.label }, layoutPick) { layoutPick = it }, ui.wrap(6))
+        note("Tirinha: como sai na impressora (vale só para a tirinha; o 10×15 sai sempre numa folha 10×15)")
         var printPick = settings.stripPrint.ordinal
         col.addView(chips(StripPrint.values().map { it.label }, printPick) { printPick = it }, ui.wrap(6))
         var copiesPick = settings.copies - 1
@@ -1405,6 +1423,7 @@ class BoothActivity : Activity(), BoothCamera.Listener {
                 settings.pin = pinField.text.toString()
                 settings.autoPrint = autoPrintT.isChecked
                 settings.stripPrint = StripPrint.values()[printPick]
+                settings.layout = BoothLayout.values()[layoutPick]
                 settings.copies = copiesPick + 1
                 returnField.text.toString().toIntOrNull()?.let { settings.returnSeconds = it }
                 settings.kiosk = kioskT.isChecked
@@ -1444,6 +1463,12 @@ class BoothActivity : Activity(), BoothCamera.Listener {
 
     /** Escurece o que fica fora da foto (a tirinha usa fotos deitadas 4:3) e marca a borda. */
     class GuideView(context: Context) : View(context) {
+        /** Largura/altura da foto: 4:3 deitada na tirinha, 3:4 em pé no 10×15. */
+        var aspect = BoothStrip.PHOTO_ASPECT
+            set(v) {
+                field = v
+                invalidate()
+            }
         var portrait = true
             set(v) {
                 field = v
@@ -1459,8 +1484,8 @@ class BoothActivity : Activity(), BoothCamera.Listener {
         fun frame(): RectF {
             val w = width.toFloat()
             val h = height.toFloat()
-            val fh = minOf(h, w / BoothStrip.PHOTO_ASPECT)
-            val fw = fh * BoothStrip.PHOTO_ASPECT
+            val fh = minOf(h, w / aspect)
+            val fw = fh * aspect
             return RectF((w - fw) / 2, (h - fh) / 2, (w + fw) / 2, (h + fh) / 2)
         }
 
@@ -1477,6 +1502,9 @@ class BoothActivity : Activity(), BoothCamera.Listener {
     companion object {
         private const val REQUEST_CAMERA = 51
         const val STRIP_WIDTH = 900
+
+        /** 10×15 a 300 dpi: 1200 × 1800. */
+        const val POSTCARD_WIDTH = 1200
 
         /** Sem ninguém mexer, uma sessão abandonada volta para o início. */
         private const val ABANDON_MS = 3 * 60_000L

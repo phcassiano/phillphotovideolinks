@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
 import com.phill.sonytether.booth.BoothActivity
+import com.phill.sonytether.booth.BoothLayout
 import com.phill.sonytether.booth.BoothSettings
 import com.phill.sonytether.booth.BoothStrip
 import com.phill.sonytether.booth.BoothTheme
@@ -155,6 +156,36 @@ class BoothTest {
         assertEquals(1920, story.height)
     }
 
+    @Test
+    fun postcardIsTenByFifteenWithPortraitPhotos() {
+        for (layout in listOf(BoothLayout.GRID, BoothLayout.SINGLE)) {
+            val page = BoothStrip.render(shots, StripStyle(stamp = Stamp.YEAR), BoothTheme.byId("ano-novo"), "Feliz Ano Novo", "2027", brand, 1200, layout)
+            assertEquals(1200, page.width)
+            assertEquals(1800, page.height)
+            val slots = BoothStrip.slots(1200, layout)
+            assertEquals(layout.shots, slots.size)
+            slots.forEach { r ->
+                assertEquals(3f / 4f, r.width() / r.height(), 0.01f)
+                assertTrue(r.left >= 0f && r.right <= 1200f && r.bottom < 1800f * 0.9f)
+            }
+            // O 10×15 já é a folha: não duplica como a tirinha.
+            assertEquals(1200, BoothStrip.printPage(page, StripPrint.DOUBLE, layout).width)
+            assertEquals(1920, BoothStrip.story(page, BoothTheme.byId("ano-novo"), "Réveillon", brand).height)
+        }
+        assertEquals(1, BoothLayout.SINGLE.shots)
+        val grid = BoothStrip.slots(1000, BoothLayout.GRID)
+        assertTrue(grid[1].left > grid[0].right && grid[2].top > grid[0].bottom)
+    }
+
+    @Test
+    fun layoutIsSaved() {
+        val s = BoothSettings(RuntimeEnvironment.getApplication())
+        assertEquals(BoothLayout.STRIP, s.layout)
+        s.layout = BoothLayout.GRID
+        assertEquals(BoothLayout.GRID, BoothSettings(RuntimeEnvironment.getApplication()).layout)
+        s.layout = BoothLayout.STRIP
+    }
+
     private fun save(root: View, file: File) {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         root.measure(View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY))
@@ -210,6 +241,10 @@ class BoothTest {
         val story = BoothStrip.story(strip, BoothTheme.byId("ano-novo"), "Réveillon 2027", brand)
         File(dir, "tirinha-5-story.png").outputStream().use { story.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
+        for ((layout, name) in listOf(BoothLayout.GRID to "tirinha-6-10x15-grade.png", BoothLayout.SINGLE to "tirinha-7-10x15-uma.png")) {
+            val card = BoothStrip.render(shots, StripStyle(paper = Paper.THEME, stamp = Stamp.YEAR), BoothTheme.byId("ano-novo"), "Feliz Ano Novo", "2027", brand, 1200, layout)
+            File(dir, name).outputStream().use { card.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
         assertNotNull(strip)
     }
 }

@@ -67,15 +67,35 @@ object BoothStrip {
         }
     }
 
-    /** Onde fica cada foto numa tirinha de largura [w] (altura 3w). */
-    fun slots(w: Int): List<RectF> {
-        val m = w * 0.09f
-        val gap = w * 0.035f
-        val pw = w - 2 * m
-        val ph = pw / PHOTO_ASPECT
-        return (0 until 4).map { i ->
-            val top = m + i * (ph + gap)
-            RectF(m, top, m + pw, top + ph)
+    /** Onde fica cada foto numa tirinha de largura [w] (altura 3w), ou no 10×15 do [layout]. */
+    fun slots(w: Int, layout: BoothLayout = BoothLayout.STRIP): List<RectF> {
+        when (layout) {
+            BoothLayout.STRIP -> {
+                val m = w * 0.09f
+                val gap = w * 0.035f
+                val pw = w - 2 * m
+                val ph = pw / PHOTO_ASPECT
+                return (0 until 4).map { i ->
+                    val top = m + i * (ph + gap)
+                    RectF(m, top, m + pw, top + ph)
+                }
+            }
+            BoothLayout.GRID -> {
+                val m = w * 0.06f
+                val gap = w * 0.03f
+                val pw = (w - 2 * m - gap) / 2
+                val ph = pw / layout.aspect
+                return (0 until 4).map { i ->
+                    val left = m + (i % 2) * (pw + gap)
+                    val top = m + (i / 2) * (ph + gap)
+                    RectF(left, top, left + pw, top + ph)
+                }
+            }
+            BoothLayout.SINGLE -> {
+                val m = w * 0.06f
+                val pw = w - 2 * m
+                return listOf(RectF(m, m, m + pw, m + pw / layout.aspect))
+            }
         }
     }
 
@@ -83,8 +103,8 @@ object BoothStrip {
      * A tirinha: [photos] (até 4; faltando, fica o espaço vazio), o [text] já preenchido e o carimbo.
      * [w] é a largura em pixels; a altura é 3w.
      */
-    fun render(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int): Bitmap {
-        val h = w * 3
+    fun render(photos: List<Bitmap?>, style: StripStyle, theme: BoothTheme, text: String, year: String, brand: Brand, w: Int, layout: BoothLayout = BoothLayout.STRIP): Bitmap {
+        val h = (w * layout.pageRatio).toInt()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val (bg, ink) = colors(style, theme)
@@ -93,11 +113,15 @@ object BoothStrip {
             colorFilter = ColorMatrixColorFilter(matrix(style.effect, style.brightness))
         }
         val empty = Paint().apply { color = if (bg == 0xFFFFFFFF.toInt()) 0xFFE6E6E6.toInt() else 0x33FFFFFF }
-        val slots = slots(w)
+        val slots = slots(w, layout)
         slots.forEachIndexed { i, r ->
             val p = photos.getOrNull(i)
             if (p == null) c.drawRect(r, empty)
-            else c.drawBitmap(p, centerCrop(p.width, p.height, PHOTO_ASPECT), r, photoPaint)
+            else c.drawBitmap(p, centerCrop(p.width, p.height, layout.aspect), r, photoPaint)
+        }
+        if (layout.isPostcard) {
+            drawPostcardFoot(c, RectF(w * 0.06f, slots.maxOf { it.bottom } + w * 0.025f, w * 0.94f, h - w * 0.035f), style, theme, ink, text, year, brand, w)
+            return out
         }
         // Pé da tirinha: texto, carimbo e a marca do fotógrafo.
         val footTop = slots.last().bottom + w * 0.03f
@@ -149,6 +173,56 @@ object BoothStrip {
         return out
     }
 
+    /** Pé do 10×15: faixa larga e baixa, então texto, carimbo e marca em linhas proporcionais. */
+    private fun drawPostcardFoot(c: Canvas, foot: RectF, style: StripStyle, theme: BoothTheme, ink: Int, text: String, year: String, brand: Brand, w: Int) {
+        val hasStamp = style.stamp == Stamp.YEAR || (style.stamp == Stamp.LOGO && brand.logo != null)
+        val hasByline = brand.byline.isNotBlank()
+        val parts = listOfNotNull(if (text.isNotBlank()) "text" to 0.5f else null, if (hasStamp) "stamp" to 0.3f else null, if (hasByline) "byline" to 0.2f else null)
+        val total = parts.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(0.01f)
+        var top = foot.top
+        for ((kind, share) in parts) {
+            val rowH = foot.height() * share / total
+            val cy = top + rowH / 2
+            when (kind) {
+                "text" -> {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = ink
+                        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    fit(p, text, foot.width(), (rowH * 0.8f).coerceAtMost(w * 0.09f))
+                    c.drawText(text, foot.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
+                }
+                "stamp" -> if (style.stamp == Stamp.YEAR) {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = theme.accent.takeIf { style.paper == Paper.THEME } ?: ink
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                        letterSpacing = 0.3f
+                        textSize = (rowH * 0.7f).coerceAtMost(w * 0.05f)
+                    }
+                    c.drawText(year, foot.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
+                } else brand.logo?.let { logo ->
+                    val lh = rowH * 0.85f
+                    val lw = (lh * logo.width / logo.height).coerceAtMost(foot.width() * 0.5f)
+                    val lh2 = lw * logo.height / logo.width
+                    c.drawBitmap(logo, null, RectF(foot.centerX() - lw / 2, cy - lh2 / 2, foot.centerX() + lw / 2, cy + lh2 / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                }
+                "byline" -> {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = ink
+                        alpha = 170
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    fit(p, brand.byline, foot.width(), (rowH * 0.6f).coerceAtMost(w * 0.03f))
+                    c.drawText(brand.byline, foot.centerX(), cy - (p.descent() + p.ascent()) / 2, p)
+                }
+            }
+            top += rowH
+        }
+    }
+
     /** Diminui o texto até caber em [maxW] (começando em [maxSize]). */
     private fun fit(p: Paint, text: String, maxW: Float, maxSize: Float) {
         p.textSize = maxSize
@@ -157,8 +231,9 @@ object BoothStrip {
     }
 
     /** Página para a impressora: duas tirinhas lado a lado (10×15 em pé) ou a tirinha sozinha. */
-    fun printPage(strip: Bitmap, mode: StripPrint): Bitmap {
-        if (mode == StripPrint.STRIP) return strip
+    fun printPage(strip: Bitmap, mode: StripPrint, layout: BoothLayout = BoothLayout.STRIP): Bitmap {
+        // O 10×15 já é a página; a escolha de tirinha (dupla ou sozinha) vale só para a tirinha.
+        if (layout.isPostcard || mode == StripPrint.STRIP) return strip
         val page = Bitmap.createBitmap(strip.width * 2, strip.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(page)
         c.drawBitmap(strip, 0f, 0f, null)
@@ -171,7 +246,7 @@ object BoothStrip {
         return page
     }
 
-    /** Versão story 1080×1920: a tirinha no meio, o texto do evento e a marca do fotógrafo. */
+    /** Versão story 1080×1920: a tirinha (ou o 10×15) no meio, o texto do evento e a marca do fotógrafo. */
     fun story(strip: Bitmap, theme: BoothTheme, event: String, brand: Brand): Bitmap {
         val w = 1080
         val h = 1920
@@ -179,10 +254,12 @@ object BoothStrip {
         val c = Canvas(out)
         val bg = Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(), theme.paper, darker(theme.paper), Shader.TileMode.CLAMP) }
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bg)
-        val sh = 1480f
-        val sw = sh / 3f
+        // Cabe a peça (tirinha ou 10×15) numa caixa de 860×1480 no meio, sem distorcer.
+        val scale = minOf(860f / strip.width, 1480f / strip.height)
+        val sw = strip.width * scale
+        val sh = strip.height * scale
         val left = (w - sw) / 2
-        val top = 170f
+        val top = 170f + (1480f - sh) / 2
         c.save()
         c.rotate(-3f, w / 2f, top + sh / 2)
         val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }

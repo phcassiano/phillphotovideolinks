@@ -79,6 +79,20 @@ enum class StripPrint(val label: String) {
     STRIP("Uma tirinha 5×15 cm"),
 }
 
+/**
+ * O formato que sai: a tirinha clássica (4 fotos deitadas numa faixa 1:3) ou uma foto 10×15 cm
+ * em pé, com 4 fotos em grade ou 1 foto grande. [aspect] é largura/altura de cada foto;
+ * [pageRatio] é altura/largura do papel.
+ */
+enum class BoothLayout(val label: String, val shots: Int, val aspect: Float, val pageRatio: Float, val noun: String) {
+    STRIP("Tirinha (4 fotos)", 4, 4f / 3f, 3f, "tirinha"),
+    GRID("10×15 com 4 fotos", 4, 3f / 4f, 1.5f, "foto"),
+    SINGLE("10×15 com 1 foto", 1, 3f / 4f, 1.5f, "foto"),
+    ;
+
+    val isPostcard get() = this != STRIP
+}
+
 /** O que o convidado escolheu na personalização. */
 data class StripStyle(
     val paper: Paper = Paper.WHITE,
@@ -196,6 +210,10 @@ class BoothSettings(context: Context) {
     var copies: Int
         get() = prefs.getInt("copies", 1)
         set(v) = prefs.edit().putInt("copies", v.coerceIn(1, 5)).apply()
+
+    var layout: BoothLayout
+        get() = runCatching { BoothLayout.valueOf(prefs.getString("layout", BoothLayout.STRIP.name)!!) }.getOrDefault(BoothLayout.STRIP)
+        set(v) = prefs.edit().putString("layout", v.name).apply()
 
     var stripPrint: StripPrint
         get() = runCatching { StripPrint.valueOf(prefs.getString("stripPrint", StripPrint.DOUBLE.name)!!) }.getOrDefault(StripPrint.DOUBLE)
