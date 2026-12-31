@@ -6,6 +6,9 @@ Landing page (`/`) e página de vendas (`/assinar`), em HTML estático, publicad
 - Capturas do app: geradas em `sony-tether/design/` (ScreenshotTest) e convertidas para `assets/`.
 - No ar: https://revela.phillcassiano.com (projeto "revela" no Vercel; o endereço antigo revela-beta-nine.vercel.app continua valendo para os apps já instalados).
 - Publicar de novo: `npx vercel deploy --prod` nesta pasta (precisa de um token do Vercel).
+- O projeto "revela" no Vercel tem a pasta raiz travada em `revela-site`. A branch `main` não tem
+  esta pasta: um push na `main` falha o build e **não** troca o site no ar (em 12/11/2026 trocou,
+  antes da trava, e o endereço passou a mostrar a página de links até 31/12/2026).
 
 ## Assinatura, vendas e teste grátis
 
