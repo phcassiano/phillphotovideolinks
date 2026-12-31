@@ -1,0 +1,8 @@
+{
+  "name": "cabine-site",
+  "private": true,
+  "description": "Cabine de Fotos online: a foto da cabine do Revela chega ao convidado pelo QR, com cadastro (lead) para baixar.",
+  "scripts": { "test": "node test/fluxo.test.js" },
+  "engines": { "node": "22.x" },
+  "dependencies": { "@vercel/blob": "^3.0.1" }
+}

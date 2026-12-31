@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Cadastros da cabine</title>
+<link rel="stylesheet" href="/estilo.css">
+<style>main{max-width:1000px}</style>
+</head>
+<body>
+<main>
+  <div class="marca">Cabine de Fotos</div>
+  <h1>Cadastros</h1>
+  <form id="entrar" class="card" style="max-width:420px">
+    <label for="senha">Senha</label>
+    <input type="password" id="senha" autocomplete="current-password">
+    <button class="b ouro" style="margin-top:14px">Entrar</button>
+    <p class="erro" id="erro"></p>
+  </form>
+  <section id="lista" class="oculto">
+    <p class="sub" id="resumo"></p>
+    <div class="linha2" style="max-width:520px"><button class="b ouro" id="csv" type="button">Baixar planilha (CSV)</button><button class="b linha" id="atualizar" type="button">Atualizar</button></div>
+    <div class="card" style="overflow-x:auto"><table><thead><tr><th>Quando</th><th>Nome</th><th>WhatsApp</th><th>Instagram</th><th>Evento</th><th>Seguir</th></tr></thead><tbody id="linhas"></tbody></table></div>
+  </section>
+</main>
+<script src="/admin/admin.js"></script>
+</body>
+</html>
